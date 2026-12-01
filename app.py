@@ -1317,7 +1317,7 @@ def render_presentation_studio() -> None:
             author = st.text_input("نام ارائه‌دهنده", key="presentation_author", value="")
             add_images = st.checkbox(
                 "تولید تصویر برای اسلایدها (زمان‌بر و وابسته به سرویس تصویر)",
-                value=False, key="presentation_images"
+                value=False, key="presentation_generate_images"
             )
 
         if st.button("✨ ساخت محتوای ارائه", key="build_presentation", use_container_width=True):
