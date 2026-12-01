@@ -35,6 +35,10 @@ from gtts import gTTS
 from openai import OpenAI
 from PyPDF2 import PdfReader
 from supabase import Client, create_client
+from pptx import Presentation
+from pptx.dml.color import RGBColor
+from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
+from pptx.util import Inches, Pt
 
 
 # ============================================================
@@ -158,8 +162,7 @@ DEFAULTS = {
     "answer_length": "متوسط", "image_style": "واقع‌گرایانه",
     "image_size": "مربع", "negative_prompt": "",
     "image_count": 1, "last_uploaded_text": "",
-    "tool_notes": [], "tool_tasks": [], "tool_goals": [], "tool_projects": [],
-    "last_tool_result": "",
+    "presentation_data": None, "presentation_images": {},
 }
 for key, value in DEFAULTS.items():
     if key not in st.session_state:
@@ -721,178 +724,6 @@ def safe_filename(value: str, extension: str = "txt") -> str:
     return (clean[:50] or "vardast_chat") + "." + extension
 
 
-def _set_word_paragraph_rtl(paragraph) -> None:
-    """Apply right-to-left paragraph direction for Persian Word documents."""
-    from docx.oxml import OxmlElement
-    from docx.oxml.ns import qn
-
-    p_pr = paragraph._p.get_or_add_pPr()
-    bidi = p_pr.find(qn("w:bidi"))
-    if bidi is None:
-        bidi = OxmlElement("w:bidi")
-        p_pr.append(bidi)
-    bidi.set(qn("w:val"), "1")
-
-
-def _set_word_run_font(run, size=11, bold=False) -> None:
-    from docx.oxml import OxmlElement
-    from docx.oxml.ns import qn
-    from docx.shared import Pt
-
-    run.font.name = "Arial"
-    run.font.size = Pt(size)
-    run.bold = bold
-    r_pr = run._element.get_or_add_rPr()
-    r_fonts = r_pr.rFonts
-    if r_fonts is not None:
-        for key in ("ascii", "hAnsi", "cs", "eastAsia"):
-            r_fonts.set(qn(f"w:{key}"), "Arial")
-    rtl = OxmlElement("w:rtl")
-    rtl.set(qn("w:val"), "1")
-    r_pr.append(rtl)
-
-
-def build_word_document(title: str, messages: list[dict[str, Any]]) -> bytes:
-    """Create a formatted DOCX transcript with Persian RTL support."""
-    from docx import Document
-    from docx.enum.text import WD_ALIGN_PARAGRAPH
-    from docx.shared import Cm, Pt
-
-    document = Document()
-    section = document.sections[0]
-    section.top_margin = Cm(2)
-    section.bottom_margin = Cm(2)
-    section.left_margin = Cm(2)
-    section.right_margin = Cm(2)
-
-    heading = document.add_paragraph()
-    heading.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-    _set_word_paragraph_rtl(heading)
-    run = heading.add_run(title or "گفتگو با ور دست")
-    _set_word_run_font(run, 20, True)
-
-    subtitle = document.add_paragraph()
-    subtitle.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-    _set_word_paragraph_rtl(subtitle)
-    run = subtitle.add_run(f"گزارش گفتگو · {APP_NAME} · سازنده: {CREATOR}")
-    _set_word_run_font(run, 9)
-
-    document.add_paragraph("")
-    for item in messages:
-        role = "شما" if item.get("role") == "user" else "ور دست"
-        p_head = document.add_paragraph()
-        p_head.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-        _set_word_paragraph_rtl(p_head)
-        r = p_head.add_run(role)
-        _set_word_run_font(r, 12, True)
-
-        content = str(item.get("content", "") or "")
-        for block in content.splitlines() or [content]:
-            paragraph = document.add_paragraph()
-            paragraph.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-            _set_word_paragraph_rtl(paragraph)
-            r = paragraph.add_run(block if block else " ")
-            _set_word_run_font(r, 10.5)
-
-        spacer = document.add_paragraph()
-        spacer.paragraph_format.space_after = Pt(5)
-
-    output = io.BytesIO()
-    document.save(output)
-    return output.getvalue()
-
-
-def _presentation_bullets(messages: list[dict[str, Any]]) -> list[str]:
-    """Turn chat messages into concise slide-ready text blocks."""
-    blocks: list[str] = []
-    for item in messages:
-        role = "پرسش" if item.get("role") == "user" else "پاسخ ور دست"
-        raw = str(item.get("content", "") or "").strip()
-        if not raw:
-            continue
-        # Keep headings and paragraphs readable; avoid making one giant slide.
-        pieces = [x.strip(" •\t") for x in re.split(r"\n+", raw) if x.strip()]
-        if not pieces:
-            pieces = [raw]
-        for piece in pieces:
-            piece = re.sub(r"^#{1,6}\s*", "", piece).strip()
-            if len(piece) > 420:
-                sentences = re.split(r"(?<=[.!؟?])\s+", piece)
-                current = ""
-                for sentence in sentences:
-                    if current and len(current) + len(sentence) > 360:
-                        blocks.append(f"{role}: {current.strip()}")
-                        current = sentence
-                    else:
-                        current = f"{current} {sentence}".strip()
-                if current:
-                    blocks.append(f"{role}: {current.strip()}")
-            else:
-                blocks.append(f"{role}: {piece}")
-    return blocks or ["هنوز محتوایی برای ارائه وجود ندارد."]
-
-
-def build_powerpoint(title: str, messages: list[dict[str, Any]]) -> bytes:
-    """Create a Persian-friendly PPTX with a cover and automatically split slides."""
-    from pptx import Presentation
-    from pptx.dml.color import RGBColor
-    from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
-    from pptx.util import Inches, Pt
-
-    presentation = Presentation()
-    presentation.slide_width = Inches(13.333)
-    presentation.slide_height = Inches(7.5)
-
-    def set_rtl(paragraph) -> None:
-        p_pr = paragraph._p.get_or_add_pPr()
-        p_pr.set("rtl", "1")
-
-    def style_text_frame(text_frame, font_size=22):
-        text_frame.word_wrap = True
-        text_frame.vertical_anchor = MSO_ANCHOR.MIDDLE
-        for paragraph in text_frame.paragraphs:
-            paragraph.alignment = PP_ALIGN.RIGHT
-            set_rtl(paragraph)
-            for run in paragraph.runs:
-                run.font.name = "Arial"
-                run.font.size = Pt(font_size)
-                run.font.color.rgb = RGBColor(35, 45, 65)
-
-    # Cover slide
-    slide = presentation.slides.add_slide(presentation.slide_layouts[0])
-    slide.shapes.title.text = title or "ارائه ور دست"
-    slide.placeholders[1].text = f"تهیه‌شده با {APP_NAME}\nسازنده: {CREATOR}"
-    style_text_frame(slide.shapes.title.text_frame, 30)
-    style_text_frame(slide.placeholders[1].text_frame, 18)
-
-    blocks = _presentation_bullets(messages)
-    per_slide = 5
-    for index in range(0, len(blocks), per_slide):
-        slide_blocks = blocks[index:index + per_slide]
-        slide = presentation.slides.add_slide(presentation.slide_layouts[1])
-        slide.shapes.title.text = f"بخش {index // per_slide + 1}"
-        style_text_frame(slide.shapes.title.text_frame, 26)
-        body = slide.placeholders[1].text_frame
-        body.clear()
-        body.word_wrap = True
-        body.vertical_anchor = MSO_ANCHOR.MIDDLE
-        for bullet_index, text in enumerate(slide_blocks):
-            paragraph = body.paragraphs[0] if bullet_index == 0 else body.add_paragraph()
-            paragraph.text = text
-            paragraph.level = 0
-            paragraph.alignment = PP_ALIGN.RIGHT
-            set_rtl(paragraph)
-            paragraph.space_after = Pt(16)
-            for run in paragraph.runs:
-                run.font.name = "Arial"
-                run.font.size = Pt(19)
-                run.font.color.rgb = RGBColor(35, 45, 65)
-
-    output = io.BytesIO()
-    presentation.save(output)
-    return output.getvalue()
-
-
 def count_words(text: str) -> int:
     return len(re.findall(r"\S+", text or ""))
 
@@ -1142,6 +973,266 @@ def render_image_studio() -> None:
 
 
 # ============================================================
+# 13. PRESENTATION STUDIO
+# ============================================================
+
+def _extract_json_object(raw: str) -> dict[str, Any]:
+    """Extract a JSON object from model output, tolerating Markdown fences."""
+    cleaned = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", raw.strip(), flags=re.I)
+    start, end = cleaned.find("{"), cleaned.rfind("}")
+    if start < 0 or end <= start:
+        raise ValueError("پاسخ هوش مصنوعی قالب JSON معتبر نداشت؛ دوباره تلاش کن.")
+    data = json.loads(cleaned[start:end + 1])
+    if not isinstance(data, dict) or not isinstance(data.get("slides"), list):
+        raise ValueError("ساختار اسلایدهای تولیدشده معتبر نیست.")
+    return data
+
+
+def create_presentation_outline(source_text: str, title: str, audience: str,
+                                 slide_count: int, style: str) -> dict[str, Any]:
+    if groq is None:
+        raise RuntimeError("متغیر GROQ_API_KEY در تنظیمات Render تنظیم نشده است.")
+    instruction = f"""از متن ورودی یک ارائه فارسی و دقیق بساز. فقط JSON معتبر برگردان و هیچ متن اضافه‌ای ننویس.
+ساختار: {{"title":"...","subtitle":"...","slides":[{{"title":"...","bullets":["..."],"speaker_notes":"...","image_prompt":"..."}}],"sources":["..."]}}
+قوانین: دقیقاً بین 3 تا {slide_count} اسلاید محتوایی بساز؛ هر اسلاید 2 تا 5 bullet کوتاه داشته باشد؛ متن روی اسلاید موجز و مناسب نمایش باشد؛ یادداشت ارائه‌دهنده توضیح کامل‌تر و قابل گفتن داشته باشد؛ از جعل منبع خودداری کن و فقط منابعی را بیاور که در متن ورودی وجود دارند؛ اسلاید اول مقدمه و آخر جمع‌بندی باشد؛ اگر داده‌ای در متن نیست اختراع نکن.
+عنوان: {title or 'ارائه'}
+مخاطب: {audience}
+سبک: {style}
+متن منبع:\n{source_text[:26000]}"""
+    result = groq.chat.completions.create(
+        model=GROQ_MODEL,
+        messages=[
+            {"role": "system", "content": "تو طراح حرفه‌ای ارائه‌های آموزشی و دانشگاهی هستی. خروجی ساختاریافته، دقیق و بدون جعل تولید کن."},
+            {"role": "user", "content": instruction},
+        ],
+        temperature=0.35,
+        max_tokens=min(max(1800, slide_count * 260), 7000),
+    )
+    raw = result.choices[0].message.content or ""
+    data = _extract_json_object(raw)
+    slides = data["slides"][:slide_count]
+    if not slides:
+        raise ValueError("هیچ اسلایدی تولید نشد.")
+    normalized = []
+    for slide in slides:
+        if not isinstance(slide, dict):
+            continue
+        bullets = slide.get("bullets", [])
+        if isinstance(bullets, str):
+            bullets = [x.strip(" •-\t") for x in bullets.splitlines() if x.strip()]
+        normalized.append({
+            "title": str(slide.get("title") or "اسلاید")[:160],
+            "bullets": [str(x)[:350] for x in bullets[:6]],
+            "speaker_notes": str(slide.get("speaker_notes") or ""),
+            "image_prompt": str(slide.get("image_prompt") or ""),
+        })
+    if not normalized:
+        raise ValueError("محتوای اسلایدها خالی است.")
+    data["slides"] = normalized
+    data["title"] = str(data.get("title") or title or "ارائه ور دست")
+    data["subtitle"] = str(data.get("subtitle") or "تهیه‌شده با استودیوی ارائه ور دست")
+    data["sources"] = [str(x) for x in data.get("sources", []) if str(x).strip()][:12]
+    return data
+
+
+def build_pptx(data: dict[str, Any], theme: str, author: str,
+               image_bytes: Optional[dict[int, bytes]] = None) -> bytes:
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    prs.core_properties.title = data.get("title", "ارائه ور دست")
+    prs.core_properties.author = author or CREATOR
+    prs.core_properties.subject = "ساخته‌شده با استودیوی ارائه ور دست"
+    palettes = {
+        "سرمه‌ای رسمی": ((18, 35, 65), (236, 242, 250), (93, 164, 230)),
+        "سبز آموزشی": ((20, 57, 48), (241, 247, 241), (117, 190, 145)),
+        "بنفش مدرن": ((47, 35, 75), (247, 243, 252), (183, 145, 230)),
+        "روشن مینیمال": ((245, 247, 251), (34, 43, 58), (48, 112, 190)),
+    }
+    bg, fg, accent = palettes.get(theme, palettes["سرمه‌ای رسمی"])
+
+    def set_bg(slide, color):
+        fill = slide.background.fill
+        fill.solid(); fill.fore_color.rgb = RGBColor(*color)
+
+    def add_text(slide, text, x, y, w, h, size, color, bold=False, align=PP_ALIGN.RIGHT):
+        box = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
+        tf = box.text_frame; tf.clear(); tf.word_wrap = True
+        tf.margin_left = Inches(.12); tf.margin_right = Inches(.12)
+        tf.margin_top = Inches(.06); tf.margin_bottom = Inches(.06)
+        tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+        for i, line in enumerate(str(text).split("\n")):
+            para = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+            para.text = line; para.alignment = align
+            para.font.name = "Vazirmatn"; para.font.size = Pt(size)
+            para.font.bold = bold; para.font.color.rgb = RGBColor(*color)
+        return box
+
+    # Cover
+    slide = prs.slides.add_slide(prs.slide_layouts[6]); set_bg(slide, bg)
+    band = slide.shapes.add_shape(1, Inches(0), Inches(6.95), Inches(13.333), Inches(.55))
+    band.fill.solid(); band.fill.fore_color.rgb = RGBColor(*accent); band.line.fill.background()
+    add_text(slide, data["title"], .8, 2.0, 11.7, 1.4, 34, fg, True)
+    add_text(slide, data.get("subtitle", ""), 1.0, 3.45, 11.3, .8, 19, fg)
+    add_text(slide, author or CREATOR, 1.0, 5.85, 11.3, .45, 12, fg)
+
+    for index, item in enumerate(data["slides"], start=1):
+        slide = prs.slides.add_slide(prs.slide_layouts[6]); set_bg(slide, bg)
+        # Accent header strip
+        strip = slide.shapes.add_shape(1, Inches(0), Inches(0), Inches(13.333), Inches(.18))
+        strip.fill.solid(); strip.fill.fore_color.rgb = RGBColor(*accent); strip.line.fill.background()
+        add_text(slide, item["title"], .65, .42, 12.0, .8, 25, fg, True)
+        bullets = item.get("bullets", [])
+        body = "\n".join("•  " + str(b) for b in bullets)
+        text_w = 7.3 if index in (image_bytes or {}) else 11.8
+        add_text(slide, body, .75, 1.55, text_w, 4.9, 19, fg)
+        if image_bytes and index in image_bytes:
+            try:
+                slide.shapes.add_picture(io.BytesIO(image_bytes[index]), Inches(8.35), Inches(1.7), width=Inches(4.1), height=Inches(3.55))
+            except Exception:
+                pass
+        add_text(slide, f"{index:02d}", .6, 6.85, 1.0, .3, 10, accent, True, PP_ALIGN.LEFT)
+    if data.get("sources"):
+        slide = prs.slides.add_slide(prs.slide_layouts[6]); set_bg(slide, bg)
+        add_text(slide, "منابع", .7, .55, 11.9, .8, 26, fg, True)
+        add_text(slide, "\n".join(f"•  {x}" for x in data["sources"]), .8, 1.6, 11.7, 4.9, 16, fg)
+    out = io.BytesIO(); prs.save(out); return out.getvalue()
+
+
+def build_speaker_notes(data: dict[str, Any]) -> str:
+    chunks = [f"عنوان ارائه: {data.get('title', '')}", ""]
+    for i, slide in enumerate(data.get("slides", []), start=1):
+        chunks += [f"اسلاید {i}: {slide.get('title', '')}", slide.get("speaker_notes", "") or "برای این اسلاید یادداشت جداگانه‌ای تولید نشده است.", ""]
+    if data.get("sources"):
+        chunks += ["منابع:", *[f"- {x}" for x in data["sources"]]]
+    return "\n".join(chunks)
+
+
+def build_pdf(data: dict[str, Any], author: str) -> bytes:
+    """Create a Persian PDF when a usable Unicode TTF font is available."""
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.enums import TA_RIGHT, TA_CENTER
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, PageBreak
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    try:
+        import arabic_reshaper
+        from bidi.algorithm import get_display
+    except Exception as exc:
+        raise RuntimeError("برای PDF فارسی، بسته‌های arabic-reshaper و python-bidi باید نصب باشند.") from exc
+    font_candidates = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
+        os.path.join(os.path.dirname(__file__), "Vazirmatn-Regular.ttf"),
+        os.path.join(os.path.dirname(__file__), "DejaVuSans.ttf"),
+    ]
+    font_path = next((f for f in font_candidates if os.path.isfile(f)), None)
+    if not font_path:
+        raise RuntimeError("فونت فارسی مناسب روی سرور پیدا نشد. فایل Vazirmatn-Regular.ttf را کنار app.py قرار بده؛ خروجی PowerPoint همچنان قابل دریافت است.")
+    if "VardastPersian" not in pdfmetrics.getRegisteredFontNames():
+        pdfmetrics.registerFont(TTFont("VardastPersian", font_path))
+    def rtl(value):
+        return get_display(arabic_reshaper.reshape(str(value))).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=A4, rightMargin=42, leftMargin=42, topMargin=46, bottomMargin=46)
+    title_style = ParagraphStyle("VTitle", fontName="VardastPersian", fontSize=22, leading=34, alignment=TA_CENTER, textColor=colors.HexColor("#19365D"), spaceAfter=18)
+    head_style = ParagraphStyle("VHead", fontName="VardastPersian", fontSize=15, leading=25, alignment=TA_RIGHT, textColor=colors.HexColor("#245A87"), spaceBefore=12, spaceAfter=8)
+    body_style = ParagraphStyle("VBody", fontName="VardastPersian", fontSize=11, leading=21, alignment=TA_RIGHT, spaceAfter=8)
+    story = [Paragraph(rtl(data.get("title", "ارائه ور دست")), title_style), Paragraph(rtl(data.get("subtitle", "")), body_style), Paragraph(rtl(author or CREATOR), body_style), Spacer(1, 16)]
+    for i, slide in enumerate(data.get("slides", []), start=1):
+        story.append(Paragraph(rtl(f"{i}. {slide.get('title', '')}"), head_style))
+        for bullet in slide.get("bullets", []):
+            story.append(Paragraph(rtl("• " + bullet), body_style))
+        notes = slide.get("speaker_notes", "")
+        if notes:
+            story.append(Paragraph(rtl("یادداشت ارائه‌دهنده: " + notes), body_style))
+        story.append(Spacer(1, 10))
+    if data.get("sources"):
+        story.append(PageBreak()); story.append(Paragraph(rtl("منابع"), head_style))
+        for source in data["sources"]:
+            story.append(Paragraph(rtl("• " + source), body_style))
+    doc.build(story)
+    return buffer.getvalue()
+
+
+def render_presentation_studio() -> None:
+    with st.expander("📽️ استودیوی هوشمند ارائه | پاورپوینت و PDF", expanded=False):
+        st.markdown("متن یا PDF بده؛ ور دست محتوای اسلایدها و یادداشت ارائه‌دهنده را می‌سازد.")
+        uploaded = st.file_uploader("متن یا PDF منبع", type=["pdf", "txt", "md"], key="presentation_source")
+        source = ""
+        if uploaded:
+            try:
+                source = extract_pdf_text(uploaded) if uploaded.name.lower().endswith(".pdf") else extract_text_file(uploaded)
+                st.caption(f"متن استخراج‌شده: {len(source):,} نویسه")
+            except Exception as exc:
+                st.error(f"خواندن فایل ناموفق بود: {exc}")
+        manual = st.text_area("یا متن موردنظر برای ارائه را وارد کن", key="presentation_text", height=180,
+                              placeholder="متن درس، تحقیق، مقاله یا موضوع ارائه را اینجا وارد کن...")
+        if manual.strip():
+            source = manual.strip()
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            title = st.text_input("عنوان ارائه", key="presentation_title", placeholder="مثلاً جامعه‌شناسی درس ششم")
+            audience = st.selectbox("مخاطب", ["دانش‌آموزان", "دانشجویان", "جلسه کاری", "عموم مخاطبان"], key="presentation_audience")
+        with c2:
+            slide_count = st.slider("تعداد اسلایدهای محتوایی", 4, 16, 8, key="presentation_slide_count")
+            theme = st.selectbox("قالب طراحی", ["سرمه‌ای رسمی", "سبز آموزشی", "بنفش مدرن", "روشن مینیمال"], key="presentation_theme")
+        with c3:
+            author = st.text_input("نام ارائه‌دهنده", key="presentation_author", value="")
+            add_images = st.checkbox("تولید تصویر برای اسلایدها (زمان‌بر و وابسته به سرویس تصویر)", value=False, key="presentation_images")
+        if st.button("✨ ساخت محتوای ارائه", key="build_presentation", use_container_width=True):
+            if len(source.strip()) < 80:
+                st.warning("برای ساخت ارائه دقیق، متن منبع را وارد کن (حداقل ۸۰ نویسه).")
+            else:
+                try:
+                    with st.spinner("در حال طراحی ساختار و متن اسلایدها..."):
+                        data = create_presentation_outline(source, title, audience, slide_count, theme)
+                    st.session_state.presentation_data = data
+                    st.session_state.presentation_images = {}
+                    st.success(f"{len(data['slides'])} اسلاید آماده شد. می‌توانی محتوا را بررسی کنی.")
+                except Exception as exc:
+                    show_error("ساخت ارائه ناموفق بود", exc)
+        data = st.session_state.get("presentation_data")
+        if data:
+            st.markdown(f"### {data.get('title', 'پیش‌نمایش ارائه')}")
+            revised = []
+            for i, slide in enumerate(data.get("slides", []), start=1):
+                with st.expander(f"اسلاید {i}: {slide.get('title', '')}", expanded=(i == 1)):
+                    st.write("**عنوان اسلاید**")
+                    new_title = st.text_input("عنوان", value=slide.get("title", ""), key=f"pres_title_{i}")
+                    new_bullets = st.text_area("نکات روی اسلاید (هر نکته در یک خط)", value="\n".join(slide.get("bullets", [])), key=f"pres_bullets_{i}", height=110)
+                    notes = st.text_area("یادداشت ارائه‌دهنده", value=slide.get("speaker_notes", ""), key=f"pres_notes_{i}", height=100)
+                    revised.append({**slide, "title": new_title, "bullets": [x.strip(" •-") for x in new_bullets.splitlines() if x.strip()], "speaker_notes": notes})
+            data = {**data, "slides": revised}
+            st.session_state.presentation_data = data
+            if add_images and st.button("🖼️ ساخت تصاویر اسلایدها", key="presentation_generate_images"):
+                for i, slide in enumerate(data["slides"], start=1):
+                    if slide.get("image_prompt"):
+                        try:
+                            with st.spinner(f"ساخت تصویر اسلاید {i}..."):
+                                st.session_state.presentation_images[i] = generate_image(slide["image_prompt"], "واقع‌گرایانه", "افقی")
+                        except Exception as exc:
+                            st.warning(f"تصویر اسلاید {i} ساخته نشد: {exc}")
+            col_a, col_b, col_c = st.columns(3)
+            with col_a:
+                try:
+                    pptx_data = build_pptx(data, theme, author, st.session_state.get("presentation_images", {}))
+                    st.download_button("⬇️ دانلود PowerPoint", pptx_data, safe_filename(data.get("title", "vardast_presentation"), "pptx"), "application/vnd.openxmlformats-officedocument.presentationml.presentation", use_container_width=True)
+                except Exception as exc:
+                    show_error("ساخت PowerPoint ناموفق بود", exc)
+            with col_b:
+                st.download_button("🗒️ یادداشت ارائه‌دهنده", build_speaker_notes(data), safe_filename(data.get("title", "speaker_notes"), "txt"), "text/plain", use_container_width=True)
+            with col_c:
+                try:
+                    pdf_data = build_pdf(data, author)
+                    st.download_button("📄 دانلود PDF", pdf_data, safe_filename(data.get("title", "vardast_presentation"), "pdf"), "application/pdf", use_container_width=True)
+                except Exception as exc:
+                    st.info(f"خروجی PDF فعلاً آماده نیست: {exc}")
+
+
+# ============================================================
 # 13. EXPORT PANEL + STATS + BRANCHING
 # ============================================================
 
@@ -1157,32 +1248,6 @@ def render_export_panel() -> None:
         st.download_button("دانلود TXT", text_data, safe_filename(title), "text/plain", use_container_width=True)
         st.download_button("دانلود Markdown", text_data, safe_filename(title, "md"), "text/markdown", use_container_width=True)
         st.download_button("دانلود JSON", chat_as_json(st.session_state.messages), safe_filename(title, "json"), "application/json", use_container_width=True)
-
-        st.divider()
-        st.markdown("**📄 خروجی Word و پاورپوینت**")
-        export_title = st.text_input("عنوان فایل‌ها", value=title, key="export_document_title")
-        try:
-            word_data = build_word_document(export_title, st.session_state.messages)
-            st.download_button(
-                "📄 دانلود فایل Word (.docx)",
-                data=word_data,
-                file_name=safe_filename(export_title, "docx"),
-                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                use_container_width=True,
-                key="download_word_export",
-            )
-            pptx_data = build_powerpoint(export_title, st.session_state.messages)
-            st.download_button(
-                "📊 دانلود پاورپوینت (.pptx)",
-                data=pptx_data,
-                file_name=safe_filename(export_title, "pptx"),
-                mime="application/vnd.openxmlformats-officedocument.presentationml.presentation",
-                use_container_width=True,
-                key="download_pptx_export",
-            )
-            st.caption("فایل Word شامل متن کامل گفتگو است؛ پاورپوینت، گفتگو را به اسلایدهای چندبخشی تبدیل می‌کند.")
-        except Exception as exc:
-            st.error(f"ساخت خروجی Word یا PowerPoint ناموفق بود: {str(exc)[:300]}")
 
 
 def render_stats() -> None:
@@ -1223,225 +1288,6 @@ def create_branch() -> None:
         show_error("شاخه‌سازی ناموفق بود", exc)
 
 
-
-# ============================================================
-# 13.5. VARDast SMART TOOLBOX — 15 EXTRA TOOLS
-# ============================================================
-
-def run_tool_ai(system_prompt: str, user_prompt: str, max_tokens: int = 2200) -> str:
-    """Run an isolated toolbox request without modifying the main chat context."""
-    if groq is None:
-        raise RuntimeError("متغیر GROQ_API_KEY تنظیم نشده است.")
-    response = groq.chat.completions.create(
-        model=GROQ_MODEL,
-        messages=[
-            {"role": "system", "content": SYSTEM_PROMPT + "\n" + system_prompt},
-            {"role": "user", "content": user_prompt[:24000]},
-        ],
-        temperature=float(st.session_state.temperature),
-        max_tokens=min(max(int(max_tokens), 500), 3500),
-    )
-    return (response.choices[0].message.content or "پاسخی دریافت نشد.").strip()
-
-
-def _tool_result_box(result: str) -> None:
-    st.session_state.last_tool_result = result
-    st.markdown("#### ✨ نتیجه ابزار")
-    st.markdown(result)
-    st.download_button(
-        "دانلود نتیجه به‌صورت TXT", data=result,
-        file_name="vardast_tool_result.txt", mime="text/plain",
-        key="download_last_tool_result",
-    )
-
-
-def render_toolbox() -> None:
-    """Fifteen practical tools. Personal lists are session-scoped unless DB storage is added."""
-    with st.expander("🧰 جعبه‌ابزار هوشمند ور دست | ۱۵ قابلیت تازه", expanded=False):
-        tools = [
-            "معلم خصوصی", "آزمون‌ساز", "مقایسه دو پاسخ", "یادداشت‌ها",
-            "مدیریت کارها", "مدیریت هدف‌ها", "حالت پروژه", "نقشه ذهنی",
-            "دستیار برنامه‌نویسی", "فلش‌کارت‌ساز", "خلاصه‌ساز هوشمند",
-            "مترجم پیشرفته", "تحلیل ایده", "آمار یادگیری", "جست‌وجوی اسناد",
-        ]
-        choice = st.selectbox("ابزار موردنظر", tools, key="vardast_tool_choice")
-        st.caption("ابزارهای هوش مصنوعی از Groq استفاده می‌کنند. یادداشت‌ها و فهرست‌های شخصی فعلاً تا پایان نشست جاری نگه‌داری می‌شوند.")
-
-        if choice == "یادداشت‌ها":
-            title = st.text_input("عنوان یادداشت", key="tool_note_title")
-            body = st.text_area("متن یادداشت", height=120, key="tool_note_body")
-            if st.button("ذخیره یادداشت", key="tool_note_save"):
-                if title.strip() and body.strip():
-                    st.session_state.tool_notes.insert(0, {"title": title.strip(), "body": body.strip(), "created": datetime.now().strftime("%Y-%m-%d %H:%M")})
-                    st.success("یادداشت در همین نشست ذخیره شد.")
-                else:
-                    st.warning("عنوان و متن یادداشت را وارد کن.")
-            for i, item in enumerate(st.session_state.tool_notes):
-                with st.expander(item["title"]):
-                    st.write(item["body"])
-                    st.caption(item["created"])
-                    if st.button("حذف یادداشت", key=f"del_note_{i}"):
-                        st.session_state.tool_notes.pop(i)
-                        safe_rerun()
-            return
-
-        if choice == "مدیریت کارها":
-            task = st.text_input("کار جدید", key="tool_task_text")
-            due = st.text_input("زمان یا مهلت (اختیاری)", key="tool_task_due")
-            if st.button("افزودن کار", key="tool_task_add"):
-                if task.strip():
-                    st.session_state.tool_tasks.append({"text": task.strip(), "due": due.strip(), "done": False})
-                    st.success("کار اضافه شد.")
-            for i, item in enumerate(st.session_state.tool_tasks):
-                a, b = st.columns([5, 1])
-                with a:
-                    checked = st.checkbox(item["text"] + (f" · {item['due']}" if item["due"] else ""), value=item["done"], key=f"task_done_{i}")
-                    st.session_state.tool_tasks[i]["done"] = checked
-                with b:
-                    if st.button("حذف", key=f"task_del_{i}"):
-                        st.session_state.tool_tasks.pop(i)
-                        safe_rerun()
-            st.progress(sum(1 for x in st.session_state.tool_tasks if x["done"]) / max(len(st.session_state.tool_tasks), 1))
-            return
-
-        if choice == "مدیریت هدف‌ها":
-            goal = st.text_input("هدف تازه", key="tool_goal_text")
-            detail = st.text_input("گام بعدی یا توضیح", key="tool_goal_detail")
-            if st.button("ثبت هدف", key="tool_goal_add"):
-                if goal.strip():
-                    st.session_state.tool_goals.append({"goal": goal.strip(), "detail": detail.strip(), "done": False})
-                    st.success("هدف ثبت شد.")
-            for i, item in enumerate(st.session_state.tool_goals):
-                a, b = st.columns([5, 1])
-                with a:
-                    st.session_state.tool_goals[i]["done"] = st.checkbox(item["goal"], value=item["done"], key=f"goal_done_{i}")
-                    if item["detail"]:
-                        st.caption(item["detail"])
-                with b:
-                    if st.button("حذف", key=f"goal_del_{i}"):
-                        st.session_state.tool_goals.pop(i)
-                        safe_rerun()
-            return
-
-        if choice == "حالت پروژه":
-            project = st.text_input("نام پروژه", key="tool_project_name")
-            description = st.text_area("شرح پروژه و نتیجه موردنظر", key="tool_project_desc", height=100)
-            if st.button("ذخیره پروژه", key="tool_project_add"):
-                if project.strip():
-                    st.session_state.tool_projects.insert(0, {"name": project.strip(), "description": description.strip(), "created": datetime.now().strftime("%Y-%m-%d %H:%M")})
-                    st.success("پروژه در نشست جاری ذخیره شد.")
-            for item in st.session_state.tool_projects:
-                with st.expander(item["name"]):
-                    st.write(item["description"] or "بدون توضیح")
-                    st.caption(item["created"])
-            return
-
-        if choice == "آمار یادگیری":
-            messages = st.session_state.messages
-            all_text = "\n".join(m.get("content", "") for m in messages)
-            a, b, c = st.columns(3)
-            a.metric("کل پیام‌ها", len(messages))
-            b.metric("تعداد کلمات", count_words(all_text))
-            c.metric("گفتگوهای ثبت‌شده", len(st.session_state.chats))
-            st.metric("یادداشت‌های این نشست", len(st.session_state.tool_notes))
-            st.metric("کارهای انجام‌شده", sum(1 for x in st.session_state.tool_tasks if x["done"]))
-            st.metric("هدف‌های ثبت‌شده", len(st.session_state.tool_goals))
-            st.caption("این آمار بر اساس داده‌های در دسترس در نشست فعلی محاسبه می‌شود.")
-            return
-
-        if choice == "جست‌وجوی اسناد":
-            query = st.text_input("عبارت جست‌وجو در کتابخانه دانش", key="tool_doc_query")
-            if st.button("جست‌وجو", key="tool_doc_search") and query.strip():
-                docs = search_knowledge(query.strip())
-                if not docs:
-                    st.info("سندی با این عبارت پیدا نشد.")
-                for doc in docs:
-                    with st.expander(doc.get("title") or "سند بدون عنوان"):
-                        st.write((doc.get("content") or "")[:9000])
-            st.caption("جست‌وجو در اسناد ذخیره‌شده در جدول knowledge_documents انجام می‌شود.")
-            return
-
-        # AI-powered tools
-        source = st.text_area("متن، سؤال یا اطلاعات ورودی", height=170, key="tool_source_text", placeholder="متن یا موضوع را اینجا وارد کن...")
-        # Defaults keep the prompt map safe while Streamlit reruns for other tools.
-        target_language = "فارسی"
-        question_count = 8
-        difficulty = "متوسط"
-        card_count = 10
-        level = "مبتدی"
-        language = "Python"
-        summary_style = "نکته‌ای"
-        secondary = ""
-        if choice == "مقایسه دو پاسخ":
-            secondary = st.text_area("پاسخ دوم برای مقایسه", height=130, key="tool_secondary_text")
-        if choice == "مترجم پیشرفته":
-            target_language = st.selectbox("زبان مقصد", ["فارسی", "انگلیسی", "آلمانی", "فرانسوی", "عربی", "ترکی استانبولی"], key="tool_target_language")
-        if choice == "آزمون‌ساز":
-            question_count = st.slider("تعداد سؤال", 3, 20, 8, key="tool_question_count")
-            difficulty = st.selectbox("سطح", ["آسان", "متوسط", "سخت", "ترکیبی"], key="tool_quiz_difficulty")
-        if choice == "فلش‌کارت‌ساز":
-            card_count = st.slider("تعداد فلش‌کارت", 3, 30, 10, key="tool_card_count")
-        if choice == "معلم خصوصی":
-            level = st.selectbox("سطح یادگیرنده", ["مبتدی", "متوسط", "پیشرفته"], key="tool_tutor_level")
-        if choice == "دستیار برنامه‌نویسی":
-            language = st.selectbox("زبان برنامه‌نویسی", ["Python", "HTML/CSS", "JavaScript", "SQL", "زبان دیگر"], key="tool_code_language")
-        if choice == "خلاصه‌ساز هوشمند":
-            summary_style = st.selectbox("نوع خلاصه", ["نکته‌ای", "متن پیوسته", "مناسب امتحان", "خیلی کوتاه"], key="tool_summary_style")
-
-        prompts = {
-            "معلم خصوصی": (f"مانند معلم خصوصی برای سطح {level} عمل کن. ابتدا پیش‌نیازها را روشن کن، سپس آموزش مرحله‌ای، مثال و در پایان سه سؤال تمرینی بده. پاسخ تمرین‌ها را جداگانه و در انتها بیاور.", f"موضوع یا پرسش آموزشی:\n{source}"),
-            "آزمون‌ساز": (f"از متن داده‌شده دقیقاً {question_count} سؤال در سطح {difficulty} بساز. ترکیبی از چندگزینه‌ای، درست/نادرست و پاسخ کوتاه باشد. پاسخ‌نامه را در بخش جداگانه انتهای خروجی قرار بده.", f"محتوای آزمون:\n{source}"),
-            "مقایسه دو پاسخ": ("دو پاسخ را از نظر صحت، وضوح، کامل‌بودن، استدلال و کاربردپذیری مقایسه کن. برای هر معیار امتیاز از ۱۰ بده، خطاهای احتمالی را مشخص کن و در پایان نسخه بهتر یا ترکیب اصلاح‌شده ارائه بده.", f"پاسخ اول:\n{source}\n\nپاسخ دوم:\n{secondary}"),
-            "نقشه ذهنی": ("یک نقشه ذهنی سلسله‌مراتبی و خوانا بساز. خروجی را به شکل Mermaid mindmap در یک بلوک کد بده و بعد شاخه‌های اصلی را کوتاه توضیح بده.", f"موضوع نقشه ذهنی:\n{source}"),
-            "دستیار برنامه‌نویسی": (f"به‌عنوان دستیار برنامه‌نویسی {language} عمل کن. مسئله را تحلیل کن، راه‌حل امن و قابل اجرا بده، کد کامل و توضیح بخش‌های مهم را بنویس و چند تست نمونه ارائه کن. از اجرای کد یا ادعای تست‌نشدۀ آن خودداری کن.", f"درخواست یا کد:\n{source}"),
-            "فلش‌کارت‌ساز": (f"از محتوای ورودی {card_count} فلش‌کارت بساز. هر کارت شامل پرسش کوتاه و پاسخ دقیق باشد. موارد مهم و قابل مرور را اولویت بده.", f"محتوا:\n{source}"),
-            "خلاصه‌ساز هوشمند": (f"متن را به شکل {summary_style} خلاصه کن. مفاهیم کلیدی، نام‌ها، تاریخ‌ها و نتیجه‌های مهم را حفظ کن و چیزی از خودت اضافه نکن.", f"متن برای خلاصه‌سازی:\n{source}"),
-            "مترجم پیشرفته": (f"متن را به {target_language} ترجمه کن. معنی و لحن را حفظ کن؛ اصطلاحات را طبیعی ترجمه کن و در صورت نیاز در پایان چند نکته درباره عبارت‌های دشوار بیاور.", f"متن برای ترجمه:\n{source}"),
-            "تحلیل ایده": ("ایده را از نظر مسئله‌ای که حل می‌کند، مخاطب، ارزش پیشنهادی، نقاط قوت، چالش‌ها، منابع لازم، ریسک‌های اجرایی و نسخه ساده اولیه تحلیل کن. فرض‌ها را از واقعیت جدا کن و در پایان سه اقدام بعدی پیشنهاد بده.", f"ایده:\n{source}"),
-        }
-        if choice in prompts:
-            system_prompt, user_prompt = prompts[choice]
-        elif choice == "حالت پروژه":
-            system_prompt, user_prompt = "", ""
-        else:
-            system_prompt, user_prompt = "", ""
-
-        if choice == "تحلیل ایده":
-            pass
-        elif choice == "نقشه ذهنی":
-            pass
-        elif choice == "معلم خصوصی":
-            pass
-        elif choice == "آزمون‌ساز":
-            pass
-        elif choice == "مقایسه دو پاسخ":
-            pass
-        elif choice == "دستیار برنامه‌نویسی":
-            pass
-        elif choice == "فلش‌کارت‌ساز":
-            pass
-        elif choice == "خلاصه‌ساز هوشمند":
-            pass
-        elif choice == "مترجم پیشرفته":
-            pass
-        else:
-            st.info("این ابزار در بخش فهرست شخصی یا جست‌وجوی اسناد قرار دارد.")
-            return
-
-        if st.button("🚀 اجرای ابزار", key="run_vardast_tool", type="primary"):
-            if not source.strip():
-                st.warning("ابتدا متن یا موضوع ورودی را وارد کن.")
-            elif choice == "مقایسه دو پاسخ" and not secondary.strip():
-                st.warning("پاسخ دوم را هم وارد کن.")
-            else:
-                try:
-                    with st.spinner("ور دست در حال آماده‌سازی نتیجه است..."):
-                        result = run_tool_ai(system_prompt, user_prompt)
-                    _tool_result_box(result)
-                except Exception as exc:
-                    show_error("اجرای ابزار ناموفق بود", exc)
-
-
 # ============================================================
 # 14. SEND MESSAGE
 # ============================================================
@@ -1477,202 +1323,6 @@ def handle_user_prompt(prompt: str, uploaded: Any = None, extra_text: str = "") 
                     show_error("پاسخ‌گویی ور دست ناموفق بود", exc)
 
 
-
-# ============================================================
-# 14. PRESENTATION STUDIO (TEXT -> AI SLIDES -> PPTX)
-# ============================================================
-
-def make_presentation_outline(source_text: str, title: str, slide_count: int, audience: str, style: str) -> list[dict[str, Any]]:
-    """Create a presentation-ready outline from one selected text, never from chat history."""
-    if groq is None:
-        raise RuntimeError("متغیر GROQ_API_KEY تنظیم نشده است.")
-    system = """تو طراح حرفه‌ای ارائه‌های آموزشی هستی. فقط بر اساس متن منبع اسلاید بساز؛ پاسخ‌گویی مکالمه‌ای نکن و عبارت‌هایی مثل «پاسخ ور دست» یا «سؤال» ننویس. نکات را خلاصه، دقیق و مناسب نمایش روی پرده بنویس. متن فارسی راست‌به‌چپ باشد. اطلاعاتی خارج از منبع اختراع نکن. خروجی فقط JSON معتبر با این ساختار باشد:
-{"slides":[{"title":"عنوان اسلاید","bullets":["نکته کوتاه ۱","نکته کوتاه ۲"],"image_prompt":"English visual prompt, no text in image"}]}
-اسلاید اول پس از جلد باید مقدمه باشد و اسلاید آخر جمع‌بندی باشد. هر اسلاید 2 تا 4 نکته کوتاه داشته باشد. image_prompt باید تصویر مفهومی مرتبط و بدون نوشته را توصیف کند."""
-    user = f"عنوان ارائه: {title}\nمخاطب: {audience}\nسبک: {style}\nتعداد اسلایدهای محتوایی: {slide_count}\n\nمتن منبع (تنها مبنای محتوا):\n{source_text[:24000]}"
-    result = groq.chat.completions.create(
-        model=GROQ_MODEL,
-        messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-        temperature=0.35,
-        max_tokens=min(7000, max(1800, slide_count * 430)),
-    )
-    raw = (result.choices[0].message.content or "").strip()
-    raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.I)
-    try:
-        data = json.loads(raw)
-        slides = data.get("slides", [])
-    except Exception:
-        match = re.search(r"\{.*\}", raw, flags=re.S)
-        if not match:
-            raise ValueError("پاسخ مدل قالب JSON معتبر نداشت؛ دوباره تلاش کن.")
-        slides = json.loads(match.group(0)).get("slides", [])
-    clean = []
-    for item in slides[:slide_count]:
-        if not isinstance(item, dict):
-            continue
-        heading = str(item.get("title", "")).strip()[:100]
-        bullets = [str(x).strip()[:260] for x in item.get("bullets", []) if str(x).strip()][:4]
-        if heading and bullets:
-            clean.append({"title": heading, "bullets": bullets, "image_prompt": str(item.get("image_prompt", "")).strip()[:600]})
-    if not clean:
-        raise ValueError("اسلاید قابل استفاده‌ای از متن ساخته نشد؛ متن را کمی کامل‌تر وارد کن.")
-    return clean
-
-
-def build_studio_powerpoint(title: str, slides_data: list[dict[str, Any]], image_map: dict[int, bytes] | None = None, theme_name: str = "سرمه‌ای مدرن") -> bytes:
-    """Build a clean Persian RTL deck with optional generated visual on each content slide."""
-    from pptx import Presentation
-    from pptx.dml.color import RGBColor
-    from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
-    from pptx.enum.shapes import MSO_SHAPE
-    from pptx.util import Inches, Pt
-
-    palettes = {
-        "سرمه‌ای مدرن": ((13, 27, 52), (30, 66, 105), (245, 248, 252), (255, 170, 45)),
-        "روشن و مینیمال": ((247, 249, 252), (226, 235, 245), (30, 43, 61), (30, 117, 150)),
-        "سبز آموزشی": ((15, 47, 43), (30, 86, 73), (246, 250, 247), (123, 194, 153)),
-        "بنفش خلاق": ((37, 27, 62), (76, 53, 112), (250, 247, 255), (202, 160, 255)),
-    }
-    bg, panel, fg, accent = palettes.get(theme_name, palettes["سرمه‌ای مدرن"])
-    prs = Presentation()
-    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
-    blank = prs.slide_layouts[6]
-
-    def rtl(paragraph):
-        paragraph.alignment = PP_ALIGN.RIGHT
-        ppr = paragraph._p.get_or_add_pPr()
-        ppr.set("rtl", "1")
-
-    def textbox(slide, x, y, w, h, text, size, color, bold=False, align=PP_ALIGN.RIGHT):
-        shape = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
-        tf = shape.text_frame
-        tf.clear(); tf.word_wrap = True
-        tf.margin_left = Inches(.12); tf.margin_right = Inches(.12)
-        tf.margin_top = Inches(.06); tf.margin_bottom = Inches(.06)
-        p = tf.paragraphs[0]; p.text = text; p.alignment = align
-        ppr = p._p.get_or_add_pPr(); ppr.set("rtl", "1")
-        for run in p.runs:
-            run.font.name = "Arial"; run.font.size = Pt(size); run.font.bold = bold; run.font.color.rgb = RGBColor(*color)
-        return shape
-
-    # Cover
-    slide = prs.slides.add_slide(blank)
-    slide.background.fill.solid(); slide.background.fill.fore_color.rgb = RGBColor(*bg)
-    band = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, Inches(6.95), prs.slide_width, Inches(.55))
-    band.fill.solid(); band.fill.fore_color.rgb = RGBColor(*accent); band.line.fill.background()
-    textbox(slide, .9, 2.0, 11.5, 1.25, title or "ارائه آموزشی", 34, fg, True)
-    textbox(slide, 1.0, 3.35, 10.8, .65, "ارائه آموزشی | تهیه‌شده با ور دست", 18, accent, False)
-    textbox(slide, 1.0, 6.35, 10.8, .35, f"سازنده: {CREATOR}", 10, fg, False)
-
-    for idx, item in enumerate(slides_data):
-        slide = prs.slides.add_slide(blank)
-        slide.background.fill.solid(); slide.background.fill.fore_color.rgb = RGBColor(*bg)
-        top = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, 0, prs.slide_width, Inches(.16))
-        top.fill.solid(); top.fill.fore_color.rgb = RGBColor(*accent); top.line.fill.background()
-        textbox(slide, .65, .42, 12.0, .72, item["title"], 27, fg, True)
-        # Accent divider
-        div = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(10.3), Inches(1.25), Inches(2.35), Inches(.045))
-        div.fill.solid(); div.fill.fore_color.rgb = RGBColor(*accent); div.line.fill.background()
-        img = (image_map or {}).get(idx)
-        if img:
-            slide.shapes.add_picture(io.BytesIO(img), Inches(.65), Inches(1.65), width=Inches(5.15), height=Inches(4.65))
-            tx, tw = 6.0, 6.6
-        else:
-            tx, tw = .9, 11.6
-        # Soft content panel
-        panel_shape = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(tx-.12), Inches(1.55), Inches(tw+.2), Inches(4.9))
-        panel_shape.fill.solid(); panel_shape.fill.fore_color.rgb = RGBColor(*panel); panel_shape.line.color.rgb = RGBColor(*accent)
-        panel_shape.fill.transparency = 8
-        # Keep panel behind text by reordering XML
-        sp = slide.shapes._spTree
-        sp.remove(panel_shape._element); sp.insert(2, panel_shape._element)
-        tfshape = slide.shapes.add_textbox(Inches(tx+.18), Inches(1.85), Inches(tw-.25), Inches(4.25))
-        tf = tfshape.text_frame; tf.clear(); tf.word_wrap = True
-        tf.margin_left = Inches(.12); tf.margin_right = Inches(.12)
-        for bi, bullet in enumerate(item["bullets"]):
-            para = tf.paragraphs[0] if bi == 0 else tf.add_paragraph()
-            para.text = "•  " + bullet
-            para.alignment = PP_ALIGN.RIGHT
-            para.space_after = Pt(24)
-            para.level = 0
-            para._p.get_or_add_pPr().set("rtl", "1")
-            for run in para.runs:
-                run.font.name = "Arial"; run.font.size = Pt(21 if img else 23); run.font.color.rgb = RGBColor(*fg)
-        textbox(slide, .65, 7.0, 11.8, .25, f"{APP_NAME}  |  {idx+1} / {len(slides_data)}", 9, fg, False)
-
-    out = io.BytesIO(); prs.save(out); return out.getvalue()
-
-
-def render_presentation_studio() -> None:
-    st.markdown("## 🎓 استودیوی ساخت ارائه")
-    st.caption("فقط متن انتخابی تو پردازش می‌شود؛ گفتگوهای قبلی وارد پاورپوینت نمی‌شوند.")
-    if st.button("← بازگشت به گفتگو", key="studio_back"):
-        st.session_state["show_presentation_studio"] = False
-        safe_rerun()
-    with st.form("presentation_studio_form"):
-        title = st.text_input("عنوان ارائه", placeholder="مثلاً جامعه‌پذیری و عوامل مؤثر بر آن")
-        source = st.text_area("متن درس یا تحقیق", height=260, placeholder="متن مشخصی را که می‌خواهی از آن ارائه ساخته شود اینجا وارد یا جای‌گذاری کن...")
-        c1, c2 = st.columns(2)
-        with c1:
-            slide_count = st.select_slider("تعداد اسلایدهای محتوایی", options=[4, 5, 6, 8, 10, 12, 15], value=8)
-            audience = st.selectbox("مخاطب ارائه", ["دانش‌آموزان", "دانشجویان", "ارائه عمومی", "جلسه تخصصی"])
-        with c2:
-            theme = st.selectbox("قالب ظاهری", ["سرمه‌ای مدرن", "روشن و مینیمال", "سبز آموزشی", "بنفش خلاق"])
-            add_images = st.checkbox("ساخت و افزودن تصاویر مرتبط به اسلایدها", value=True)
-        image_count = st.slider("حداکثر تعداد اسلاید تصویردار", 1, 6, 3, disabled=not add_images)
-        submitted = st.form_submit_button("✨ طراحی ارائه", type="primary", use_container_width=True)
-    if submitted:
-        if len(source.strip()) < 80:
-            st.warning("لطفاً متن منبع را کامل‌تر وارد کن (حداقل ۸۰ نویسه).")
-            return
-        if not title.strip():
-            title = "ارائه آموزشی"
-        try:
-            with st.spinner("در حال تبدیل متن انتخابی به ساختار اسلایدها..."):
-                slides_data = make_presentation_outline(source, title, int(slide_count), audience, theme)
-            st.session_state["studio_slides"] = slides_data
-            st.session_state["studio_title"] = title
-            st.session_state["studio_theme"] = theme
-            st.session_state["studio_source"] = source
-            st.session_state["studio_add_images"] = add_images
-            st.session_state["studio_image_count"] = image_count
-            st.success(f"{len(slides_data)} اسلاید محتوایی آماده شد. پیش‌نمایش را بررسی کن.")
-        except Exception as exc:
-            show_error("ساختاردهی ارائه ناموفق بود", exc)
-    slides_data = st.session_state.get("studio_slides")
-    if slides_data:
-        st.markdown("### پیش‌نمایش اسلایدها")
-        for i, item in enumerate(slides_data, 1):
-            with st.expander(f"اسلاید {i}: {item['title']}", expanded=(i == 1)):
-                for bullet in item["bullets"]:
-                    st.markdown(f"- {bullet}")
-        if st.button("🖼️ ساخت تصاویر و آماده‌سازی پاورپوینت", type="primary", use_container_width=True):
-            image_map: dict[int, bytes] = {}
-            try:
-                if st.session_state.get("studio_add_images"):
-                    indices = list(range(min(len(slides_data), int(st.session_state.get("studio_image_count", 3)))))
-                    for i in indices:
-                        prompt = slides_data[i].get("image_prompt") or f"Educational illustration about {slides_data[i]['title']}, no text"
-                        with st.spinner(f"در حال ساخت تصویر اسلاید {i+1} از {len(indices)}..."):
-                            image_map[i] = generate_image(prompt, "واقع‌گرایانه", "افقی")
-                pptx = build_studio_powerpoint(
-                    st.session_state.get("studio_title", "ارائه آموزشی"), slides_data,
-                    image_map=image_map, theme_name=st.session_state.get("studio_theme", "سرمه‌ای مدرن"),
-                )
-                st.session_state["studio_pptx"] = pptx
-                st.success("پاورپوینت آماده شد.")
-            except Exception as exc:
-                show_error("ساخت پاورپوینت یا تصاویر ناموفق بود", exc)
-        if st.session_state.get("studio_pptx"):
-            st.download_button(
-                "📊 دانلود پاورپوینت آماده (.pptx)",
-                data=st.session_state["studio_pptx"],
-                file_name=safe_filename(st.session_state.get("studio_title", "ارائه ور دست"), "pptx"),
-                mime="application/vnd.openxmlformats-officedocument.presentationml.presentation",
-                use_container_width=True,
-                key="studio_download_pptx",
-            )
-
 # ============================================================
 # 15. MAIN
 # ============================================================
@@ -1693,14 +1343,6 @@ def main() -> None:
         """,
         unsafe_allow_html=True,
     )
-
-    if st.button("🎓 استودیوی ساخت ارائه از متن", use_container_width=True, key="open_presentation_studio"):
-        st.session_state["show_presentation_studio"] = True
-        safe_rerun()
-
-    if st.session_state.get("show_presentation_studio"):
-        render_presentation_studio()
-        st.stop()
 
     if not st.session_state.active_chat:
         if st.session_state.chats:
@@ -1733,7 +1375,7 @@ def main() -> None:
     uploaded, extra_text = render_file_panel()
     render_voice_panel()
     render_image_studio()
-    render_toolbox()
+    render_presentation_studio()
 
     prompt = st.chat_input("پیامت را برای ور دست بنویس...")
     if prompt:
