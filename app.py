@@ -1360,7 +1360,7 @@ def render_presentation_studio() -> None:
             data = {**data, "slides": revised}
             st.session_state.presentation_data = data
 
-            if add_images and st.button("🖼️ ساخت تصاویر اسلایدها", key="presentation_generate_images"):
+            if add_images and st.button("🖼️ ساخت تصاویر اسلایدها", key="presentation_generate_images_button"):
                 for i, slide in enumerate(data["slides"], start=1):
                     if slide.get("image_prompt"):
                         try:
