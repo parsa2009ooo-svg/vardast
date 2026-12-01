@@ -721,6 +721,178 @@ def safe_filename(value: str, extension: str = "txt") -> str:
     return (clean[:50] or "vardast_chat") + "." + extension
 
 
+def _set_word_paragraph_rtl(paragraph) -> None:
+    """Apply right-to-left paragraph direction for Persian Word documents."""
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    p_pr = paragraph._p.get_or_add_pPr()
+    bidi = p_pr.find(qn("w:bidi"))
+    if bidi is None:
+        bidi = OxmlElement("w:bidi")
+        p_pr.append(bidi)
+    bidi.set(qn("w:val"), "1")
+
+
+def _set_word_run_font(run, size=11, bold=False) -> None:
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.shared import Pt
+
+    run.font.name = "Arial"
+    run.font.size = Pt(size)
+    run.bold = bold
+    r_pr = run._element.get_or_add_rPr()
+    r_fonts = r_pr.rFonts
+    if r_fonts is not None:
+        for key in ("ascii", "hAnsi", "cs", "eastAsia"):
+            r_fonts.set(qn(f"w:{key}"), "Arial")
+    rtl = OxmlElement("w:rtl")
+    rtl.set(qn("w:val"), "1")
+    r_pr.append(rtl)
+
+
+def build_word_document(title: str, messages: list[dict[str, Any]]) -> bytes:
+    """Create a formatted DOCX transcript with Persian RTL support."""
+    from docx import Document
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.shared import Cm, Pt
+
+    document = Document()
+    section = document.sections[0]
+    section.top_margin = Cm(2)
+    section.bottom_margin = Cm(2)
+    section.left_margin = Cm(2)
+    section.right_margin = Cm(2)
+
+    heading = document.add_paragraph()
+    heading.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    _set_word_paragraph_rtl(heading)
+    run = heading.add_run(title or "گفتگو با ور دست")
+    _set_word_run_font(run, 20, True)
+
+    subtitle = document.add_paragraph()
+    subtitle.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    _set_word_paragraph_rtl(subtitle)
+    run = subtitle.add_run(f"گزارش گفتگو · {APP_NAME} · سازنده: {CREATOR}")
+    _set_word_run_font(run, 9)
+
+    document.add_paragraph("")
+    for item in messages:
+        role = "شما" if item.get("role") == "user" else "ور دست"
+        p_head = document.add_paragraph()
+        p_head.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        _set_word_paragraph_rtl(p_head)
+        r = p_head.add_run(role)
+        _set_word_run_font(r, 12, True)
+
+        content = str(item.get("content", "") or "")
+        for block in content.splitlines() or [content]:
+            paragraph = document.add_paragraph()
+            paragraph.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            _set_word_paragraph_rtl(paragraph)
+            r = paragraph.add_run(block if block else " ")
+            _set_word_run_font(r, 10.5)
+
+        spacer = document.add_paragraph()
+        spacer.paragraph_format.space_after = Pt(5)
+
+    output = io.BytesIO()
+    document.save(output)
+    return output.getvalue()
+
+
+def _presentation_bullets(messages: list[dict[str, Any]]) -> list[str]:
+    """Turn chat messages into concise slide-ready text blocks."""
+    blocks: list[str] = []
+    for item in messages:
+        role = "پرسش" if item.get("role") == "user" else "پاسخ ور دست"
+        raw = str(item.get("content", "") or "").strip()
+        if not raw:
+            continue
+        # Keep headings and paragraphs readable; avoid making one giant slide.
+        pieces = [x.strip(" •\t") for x in re.split(r"\n+", raw) if x.strip()]
+        if not pieces:
+            pieces = [raw]
+        for piece in pieces:
+            piece = re.sub(r"^#{1,6}\s*", "", piece).strip()
+            if len(piece) > 420:
+                sentences = re.split(r"(?<=[.!؟?])\s+", piece)
+                current = ""
+                for sentence in sentences:
+                    if current and len(current) + len(sentence) > 360:
+                        blocks.append(f"{role}: {current.strip()}")
+                        current = sentence
+                    else:
+                        current = f"{current} {sentence}".strip()
+                if current:
+                    blocks.append(f"{role}: {current.strip()}")
+            else:
+                blocks.append(f"{role}: {piece}")
+    return blocks or ["هنوز محتوایی برای ارائه وجود ندارد."]
+
+
+def build_powerpoint(title: str, messages: list[dict[str, Any]]) -> bytes:
+    """Create a Persian-friendly PPTX with a cover and automatically split slides."""
+    from pptx import Presentation
+    from pptx.dml.color import RGBColor
+    from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
+    from pptx.util import Inches, Pt
+
+    presentation = Presentation()
+    presentation.slide_width = Inches(13.333)
+    presentation.slide_height = Inches(7.5)
+
+    def set_rtl(paragraph) -> None:
+        p_pr = paragraph._p.get_or_add_pPr()
+        p_pr.set("rtl", "1")
+
+    def style_text_frame(text_frame, font_size=22):
+        text_frame.word_wrap = True
+        text_frame.vertical_anchor = MSO_ANCHOR.MIDDLE
+        for paragraph in text_frame.paragraphs:
+            paragraph.alignment = PP_ALIGN.RIGHT
+            set_rtl(paragraph)
+            for run in paragraph.runs:
+                run.font.name = "Arial"
+                run.font.size = Pt(font_size)
+                run.font.color.rgb = RGBColor(35, 45, 65)
+
+    # Cover slide
+    slide = presentation.slides.add_slide(presentation.slide_layouts[0])
+    slide.shapes.title.text = title or "ارائه ور دست"
+    slide.placeholders[1].text = f"تهیه‌شده با {APP_NAME}\nسازنده: {CREATOR}"
+    style_text_frame(slide.shapes.title.text_frame, 30)
+    style_text_frame(slide.placeholders[1].text_frame, 18)
+
+    blocks = _presentation_bullets(messages)
+    per_slide = 5
+    for index in range(0, len(blocks), per_slide):
+        slide_blocks = blocks[index:index + per_slide]
+        slide = presentation.slides.add_slide(presentation.slide_layouts[1])
+        slide.shapes.title.text = f"بخش {index // per_slide + 1}"
+        style_text_frame(slide.shapes.title.text_frame, 26)
+        body = slide.placeholders[1].text_frame
+        body.clear()
+        body.word_wrap = True
+        body.vertical_anchor = MSO_ANCHOR.MIDDLE
+        for bullet_index, text in enumerate(slide_blocks):
+            paragraph = body.paragraphs[0] if bullet_index == 0 else body.add_paragraph()
+            paragraph.text = text
+            paragraph.level = 0
+            paragraph.alignment = PP_ALIGN.RIGHT
+            set_rtl(paragraph)
+            paragraph.space_after = Pt(16)
+            for run in paragraph.runs:
+                run.font.name = "Arial"
+                run.font.size = Pt(19)
+                run.font.color.rgb = RGBColor(35, 45, 65)
+
+    output = io.BytesIO()
+    presentation.save(output)
+    return output.getvalue()
+
+
 def count_words(text: str) -> int:
     return len(re.findall(r"\S+", text or ""))
 
@@ -985,6 +1157,32 @@ def render_export_panel() -> None:
         st.download_button("دانلود TXT", text_data, safe_filename(title), "text/plain", use_container_width=True)
         st.download_button("دانلود Markdown", text_data, safe_filename(title, "md"), "text/markdown", use_container_width=True)
         st.download_button("دانلود JSON", chat_as_json(st.session_state.messages), safe_filename(title, "json"), "application/json", use_container_width=True)
+
+        st.divider()
+        st.markdown("**📄 خروجی Word و پاورپوینت**")
+        export_title = st.text_input("عنوان فایل‌ها", value=title, key="export_document_title")
+        try:
+            word_data = build_word_document(export_title, st.session_state.messages)
+            st.download_button(
+                "📄 دانلود فایل Word (.docx)",
+                data=word_data,
+                file_name=safe_filename(export_title, "docx"),
+                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                use_container_width=True,
+                key="download_word_export",
+            )
+            pptx_data = build_powerpoint(export_title, st.session_state.messages)
+            st.download_button(
+                "📊 دانلود پاورپوینت (.pptx)",
+                data=pptx_data,
+                file_name=safe_filename(export_title, "pptx"),
+                mime="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                use_container_width=True,
+                key="download_pptx_export",
+            )
+            st.caption("فایل Word شامل متن کامل گفتگو است؛ پاورپوینت، گفتگو را به اسلایدهای چندبخشی تبدیل می‌کند.")
+        except Exception as exc:
+            st.error(f"ساخت خروجی Word یا PowerPoint ناموفق بود: {str(exc)[:300]}")
 
 
 def render_stats() -> None:
