@@ -158,6 +158,8 @@ DEFAULTS = {
     "answer_length": "متوسط", "image_style": "واقع‌گرایانه",
     "image_size": "مربع", "negative_prompt": "",
     "image_count": 1, "last_uploaded_text": "",
+    "tool_notes": [], "tool_tasks": [], "tool_goals": [], "tool_projects": [],
+    "last_tool_result": "",
 }
 for key, value in DEFAULTS.items():
     if key not in st.session_state:
@@ -1023,6 +1025,225 @@ def create_branch() -> None:
         show_error("شاخه‌سازی ناموفق بود", exc)
 
 
+
+# ============================================================
+# 13.5. VARDast SMART TOOLBOX — 15 EXTRA TOOLS
+# ============================================================
+
+def run_tool_ai(system_prompt: str, user_prompt: str, max_tokens: int = 2200) -> str:
+    """Run an isolated toolbox request without modifying the main chat context."""
+    if groq is None:
+        raise RuntimeError("متغیر GROQ_API_KEY تنظیم نشده است.")
+    response = groq.chat.completions.create(
+        model=GROQ_MODEL,
+        messages=[
+            {"role": "system", "content": SYSTEM_PROMPT + "\n" + system_prompt},
+            {"role": "user", "content": user_prompt[:24000]},
+        ],
+        temperature=float(st.session_state.temperature),
+        max_tokens=min(max(int(max_tokens), 500), 3500),
+    )
+    return (response.choices[0].message.content or "پاسخی دریافت نشد.").strip()
+
+
+def _tool_result_box(result: str) -> None:
+    st.session_state.last_tool_result = result
+    st.markdown("#### ✨ نتیجه ابزار")
+    st.markdown(result)
+    st.download_button(
+        "دانلود نتیجه به‌صورت TXT", data=result,
+        file_name="vardast_tool_result.txt", mime="text/plain",
+        key="download_last_tool_result",
+    )
+
+
+def render_toolbox() -> None:
+    """Fifteen practical tools. Personal lists are session-scoped unless DB storage is added."""
+    with st.expander("🧰 جعبه‌ابزار هوشمند ور دست | ۱۵ قابلیت تازه", expanded=False):
+        tools = [
+            "معلم خصوصی", "آزمون‌ساز", "مقایسه دو پاسخ", "یادداشت‌ها",
+            "مدیریت کارها", "مدیریت هدف‌ها", "حالت پروژه", "نقشه ذهنی",
+            "دستیار برنامه‌نویسی", "فلش‌کارت‌ساز", "خلاصه‌ساز هوشمند",
+            "مترجم پیشرفته", "تحلیل ایده", "آمار یادگیری", "جست‌وجوی اسناد",
+        ]
+        choice = st.selectbox("ابزار موردنظر", tools, key="vardast_tool_choice")
+        st.caption("ابزارهای هوش مصنوعی از Groq استفاده می‌کنند. یادداشت‌ها و فهرست‌های شخصی فعلاً تا پایان نشست جاری نگه‌داری می‌شوند.")
+
+        if choice == "یادداشت‌ها":
+            title = st.text_input("عنوان یادداشت", key="tool_note_title")
+            body = st.text_area("متن یادداشت", height=120, key="tool_note_body")
+            if st.button("ذخیره یادداشت", key="tool_note_save"):
+                if title.strip() and body.strip():
+                    st.session_state.tool_notes.insert(0, {"title": title.strip(), "body": body.strip(), "created": datetime.now().strftime("%Y-%m-%d %H:%M")})
+                    st.success("یادداشت در همین نشست ذخیره شد.")
+                else:
+                    st.warning("عنوان و متن یادداشت را وارد کن.")
+            for i, item in enumerate(st.session_state.tool_notes):
+                with st.expander(item["title"]):
+                    st.write(item["body"])
+                    st.caption(item["created"])
+                    if st.button("حذف یادداشت", key=f"del_note_{i}"):
+                        st.session_state.tool_notes.pop(i)
+                        safe_rerun()
+            return
+
+        if choice == "مدیریت کارها":
+            task = st.text_input("کار جدید", key="tool_task_text")
+            due = st.text_input("زمان یا مهلت (اختیاری)", key="tool_task_due")
+            if st.button("افزودن کار", key="tool_task_add"):
+                if task.strip():
+                    st.session_state.tool_tasks.append({"text": task.strip(), "due": due.strip(), "done": False})
+                    st.success("کار اضافه شد.")
+            for i, item in enumerate(st.session_state.tool_tasks):
+                a, b = st.columns([5, 1])
+                with a:
+                    checked = st.checkbox(item["text"] + (f" · {item['due']}" if item["due"] else ""), value=item["done"], key=f"task_done_{i}")
+                    st.session_state.tool_tasks[i]["done"] = checked
+                with b:
+                    if st.button("حذف", key=f"task_del_{i}"):
+                        st.session_state.tool_tasks.pop(i)
+                        safe_rerun()
+            st.progress(sum(1 for x in st.session_state.tool_tasks if x["done"]) / max(len(st.session_state.tool_tasks), 1))
+            return
+
+        if choice == "مدیریت هدف‌ها":
+            goal = st.text_input("هدف تازه", key="tool_goal_text")
+            detail = st.text_input("گام بعدی یا توضیح", key="tool_goal_detail")
+            if st.button("ثبت هدف", key="tool_goal_add"):
+                if goal.strip():
+                    st.session_state.tool_goals.append({"goal": goal.strip(), "detail": detail.strip(), "done": False})
+                    st.success("هدف ثبت شد.")
+            for i, item in enumerate(st.session_state.tool_goals):
+                a, b = st.columns([5, 1])
+                with a:
+                    st.session_state.tool_goals[i]["done"] = st.checkbox(item["goal"], value=item["done"], key=f"goal_done_{i}")
+                    if item["detail"]:
+                        st.caption(item["detail"])
+                with b:
+                    if st.button("حذف", key=f"goal_del_{i}"):
+                        st.session_state.tool_goals.pop(i)
+                        safe_rerun()
+            return
+
+        if choice == "حالت پروژه":
+            project = st.text_input("نام پروژه", key="tool_project_name")
+            description = st.text_area("شرح پروژه و نتیجه موردنظر", key="tool_project_desc", height=100)
+            if st.button("ذخیره پروژه", key="tool_project_add"):
+                if project.strip():
+                    st.session_state.tool_projects.insert(0, {"name": project.strip(), "description": description.strip(), "created": datetime.now().strftime("%Y-%m-%d %H:%M")})
+                    st.success("پروژه در نشست جاری ذخیره شد.")
+            for item in st.session_state.tool_projects:
+                with st.expander(item["name"]):
+                    st.write(item["description"] or "بدون توضیح")
+                    st.caption(item["created"])
+            return
+
+        if choice == "آمار یادگیری":
+            messages = st.session_state.messages
+            all_text = "\n".join(m.get("content", "") for m in messages)
+            a, b, c = st.columns(3)
+            a.metric("کل پیام‌ها", len(messages))
+            b.metric("تعداد کلمات", count_words(all_text))
+            c.metric("گفتگوهای ثبت‌شده", len(st.session_state.chats))
+            st.metric("یادداشت‌های این نشست", len(st.session_state.tool_notes))
+            st.metric("کارهای انجام‌شده", sum(1 for x in st.session_state.tool_tasks if x["done"]))
+            st.metric("هدف‌های ثبت‌شده", len(st.session_state.tool_goals))
+            st.caption("این آمار بر اساس داده‌های در دسترس در نشست فعلی محاسبه می‌شود.")
+            return
+
+        if choice == "جست‌وجوی اسناد":
+            query = st.text_input("عبارت جست‌وجو در کتابخانه دانش", key="tool_doc_query")
+            if st.button("جست‌وجو", key="tool_doc_search") and query.strip():
+                docs = search_knowledge(query.strip())
+                if not docs:
+                    st.info("سندی با این عبارت پیدا نشد.")
+                for doc in docs:
+                    with st.expander(doc.get("title") or "سند بدون عنوان"):
+                        st.write((doc.get("content") or "")[:9000])
+            st.caption("جست‌وجو در اسناد ذخیره‌شده در جدول knowledge_documents انجام می‌شود.")
+            return
+
+        # AI-powered tools
+        source = st.text_area("متن، سؤال یا اطلاعات ورودی", height=170, key="tool_source_text", placeholder="متن یا موضوع را اینجا وارد کن...")
+        # Defaults keep the prompt map safe while Streamlit reruns for other tools.
+        target_language = "فارسی"
+        question_count = 8
+        difficulty = "متوسط"
+        card_count = 10
+        level = "مبتدی"
+        language = "Python"
+        summary_style = "نکته‌ای"
+        secondary = ""
+        if choice == "مقایسه دو پاسخ":
+            secondary = st.text_area("پاسخ دوم برای مقایسه", height=130, key="tool_secondary_text")
+        if choice == "مترجم پیشرفته":
+            target_language = st.selectbox("زبان مقصد", ["فارسی", "انگلیسی", "آلمانی", "فرانسوی", "عربی", "ترکی استانبولی"], key="tool_target_language")
+        if choice == "آزمون‌ساز":
+            question_count = st.slider("تعداد سؤال", 3, 20, 8, key="tool_question_count")
+            difficulty = st.selectbox("سطح", ["آسان", "متوسط", "سخت", "ترکیبی"], key="tool_quiz_difficulty")
+        if choice == "فلش‌کارت‌ساز":
+            card_count = st.slider("تعداد فلش‌کارت", 3, 30, 10, key="tool_card_count")
+        if choice == "معلم خصوصی":
+            level = st.selectbox("سطح یادگیرنده", ["مبتدی", "متوسط", "پیشرفته"], key="tool_tutor_level")
+        if choice == "دستیار برنامه‌نویسی":
+            language = st.selectbox("زبان برنامه‌نویسی", ["Python", "HTML/CSS", "JavaScript", "SQL", "زبان دیگر"], key="tool_code_language")
+        if choice == "خلاصه‌ساز هوشمند":
+            summary_style = st.selectbox("نوع خلاصه", ["نکته‌ای", "متن پیوسته", "مناسب امتحان", "خیلی کوتاه"], key="tool_summary_style")
+
+        prompts = {
+            "معلم خصوصی": (f"مانند معلم خصوصی برای سطح {level} عمل کن. ابتدا پیش‌نیازها را روشن کن، سپس آموزش مرحله‌ای، مثال و در پایان سه سؤال تمرینی بده. پاسخ تمرین‌ها را جداگانه و در انتها بیاور.", f"موضوع یا پرسش آموزشی:\n{source}"),
+            "آزمون‌ساز": (f"از متن داده‌شده دقیقاً {question_count} سؤال در سطح {difficulty} بساز. ترکیبی از چندگزینه‌ای، درست/نادرست و پاسخ کوتاه باشد. پاسخ‌نامه را در بخش جداگانه انتهای خروجی قرار بده.", f"محتوای آزمون:\n{source}"),
+            "مقایسه دو پاسخ": ("دو پاسخ را از نظر صحت، وضوح، کامل‌بودن، استدلال و کاربردپذیری مقایسه کن. برای هر معیار امتیاز از ۱۰ بده، خطاهای احتمالی را مشخص کن و در پایان نسخه بهتر یا ترکیب اصلاح‌شده ارائه بده.", f"پاسخ اول:\n{source}\n\nپاسخ دوم:\n{secondary}"),
+            "نقشه ذهنی": ("یک نقشه ذهنی سلسله‌مراتبی و خوانا بساز. خروجی را به شکل Mermaid mindmap در یک بلوک کد بده و بعد شاخه‌های اصلی را کوتاه توضیح بده.", f"موضوع نقشه ذهنی:\n{source}"),
+            "دستیار برنامه‌نویسی": (f"به‌عنوان دستیار برنامه‌نویسی {language} عمل کن. مسئله را تحلیل کن، راه‌حل امن و قابل اجرا بده، کد کامل و توضیح بخش‌های مهم را بنویس و چند تست نمونه ارائه کن. از اجرای کد یا ادعای تست‌نشدۀ آن خودداری کن.", f"درخواست یا کد:\n{source}"),
+            "فلش‌کارت‌ساز": (f"از محتوای ورودی {card_count} فلش‌کارت بساز. هر کارت شامل پرسش کوتاه و پاسخ دقیق باشد. موارد مهم و قابل مرور را اولویت بده.", f"محتوا:\n{source}"),
+            "خلاصه‌ساز هوشمند": (f"متن را به شکل {summary_style} خلاصه کن. مفاهیم کلیدی، نام‌ها، تاریخ‌ها و نتیجه‌های مهم را حفظ کن و چیزی از خودت اضافه نکن.", f"متن برای خلاصه‌سازی:\n{source}"),
+            "مترجم پیشرفته": (f"متن را به {target_language} ترجمه کن. معنی و لحن را حفظ کن؛ اصطلاحات را طبیعی ترجمه کن و در صورت نیاز در پایان چند نکته درباره عبارت‌های دشوار بیاور.", f"متن برای ترجمه:\n{source}"),
+            "تحلیل ایده": ("ایده را از نظر مسئله‌ای که حل می‌کند، مخاطب، ارزش پیشنهادی، نقاط قوت، چالش‌ها، منابع لازم، ریسک‌های اجرایی و نسخه ساده اولیه تحلیل کن. فرض‌ها را از واقعیت جدا کن و در پایان سه اقدام بعدی پیشنهاد بده.", f"ایده:\n{source}"),
+        }
+        if choice in prompts:
+            system_prompt, user_prompt = prompts[choice]
+        elif choice == "حالت پروژه":
+            system_prompt, user_prompt = "", ""
+        else:
+            system_prompt, user_prompt = "", ""
+
+        if choice == "تحلیل ایده":
+            pass
+        elif choice == "نقشه ذهنی":
+            pass
+        elif choice == "معلم خصوصی":
+            pass
+        elif choice == "آزمون‌ساز":
+            pass
+        elif choice == "مقایسه دو پاسخ":
+            pass
+        elif choice == "دستیار برنامه‌نویسی":
+            pass
+        elif choice == "فلش‌کارت‌ساز":
+            pass
+        elif choice == "خلاصه‌ساز هوشمند":
+            pass
+        elif choice == "مترجم پیشرفته":
+            pass
+        else:
+            st.info("این ابزار در بخش فهرست شخصی یا جست‌وجوی اسناد قرار دارد.")
+            return
+
+        if st.button("🚀 اجرای ابزار", key="run_vardast_tool", type="primary"):
+            if not source.strip():
+                st.warning("ابتدا متن یا موضوع ورودی را وارد کن.")
+            elif choice == "مقایسه دو پاسخ" and not secondary.strip():
+                st.warning("پاسخ دوم را هم وارد کن.")
+            else:
+                try:
+                    with st.spinner("ور دست در حال آماده‌سازی نتیجه است..."):
+                        result = run_tool_ai(system_prompt, user_prompt)
+                    _tool_result_box(result)
+                except Exception as exc:
+                    show_error("اجرای ابزار ناموفق بود", exc)
+
+
 # ============================================================
 # 14. SEND MESSAGE
 # ============================================================
@@ -1110,6 +1331,7 @@ def main() -> None:
     uploaded, extra_text = render_file_panel()
     render_voice_panel()
     render_image_studio()
+    render_toolbox()
 
     prompt = st.chat_input("پیامت را برای ور دست بنویس...")
     if prompt:
