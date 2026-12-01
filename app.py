@@ -20,12 +20,15 @@ Environment variables:
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
 import json
 import os
 import re
+import tempfile
 import time
 import urllib.parse
+import zipfile
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -57,7 +60,6 @@ CREATOR = "سید محمد پارسا حسینی"
 
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
-# Set this to a currently available Groq vision model in Render.
 GROQ_VISION_MODEL = os.getenv("GROQ_VISION_MODEL", "").strip()
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
 SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "").strip()
@@ -630,8 +632,6 @@ def generate_image(prompt: str, style: str, size: str, negative: str = "") -> by
 def save_image_record(prompt: str, style: str, size: str) -> None:
     if not db_ready():
         return
-    # The gallery is also kept in this session. DB insert is optional because
-    # column names can differ between existing Supabase projects.
     optional_db_call(
         "ثبت سابقه تصویر",
         lambda: supabase.table("image_generations").insert({
@@ -977,7 +977,6 @@ def render_image_studio() -> None:
 # ============================================================
 
 def _extract_json_object(raw: str) -> dict[str, Any]:
-    """Extract a JSON object from model output, tolerating Markdown fences."""
     cleaned = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", raw.strip(), flags=re.I)
     start, end = cleaned.find("{"), cleaned.rfind("}")
     if start < 0 or end <= start:
@@ -1052,34 +1051,46 @@ def build_pptx(data: dict[str, Any], theme: str, author: str,
 
     def set_bg(slide, color):
         fill = slide.background.fill
-        fill.solid(); fill.fore_color.rgb = RGBColor(*color)
+        fill.solid()
+        fill.fore_color.rgb = RGBColor(*color)
 
     def add_text(slide, text, x, y, w, h, size, color, bold=False, align=PP_ALIGN.RIGHT):
         box = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
-        tf = box.text_frame; tf.clear(); tf.word_wrap = True
-        tf.margin_left = Inches(.12); tf.margin_right = Inches(.12)
-        tf.margin_top = Inches(.06); tf.margin_bottom = Inches(.06)
+        tf = box.text_frame
+        tf.clear()
+        tf.word_wrap = True
+        tf.margin_left = Inches(.12)
+        tf.margin_right = Inches(.12)
+        tf.margin_top = Inches(.06)
+        tf.margin_bottom = Inches(.06)
         tf.vertical_anchor = MSO_ANCHOR.MIDDLE
         for i, line in enumerate(str(text).split("\n")):
             para = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
-            para.text = line; para.alignment = align
-            para.font.name = "Vazirmatn"; para.font.size = Pt(size)
-            para.font.bold = bold; para.font.color.rgb = RGBColor(*color)
+            para.text = line
+            para.alignment = align
+            para.font.name = "Vazirmatn"
+            para.font.size = Pt(size)
+            para.font.bold = bold
+            para.font.color.rgb = RGBColor(*color)
         return box
 
-    # Cover
-    slide = prs.slides.add_slide(prs.slide_layouts[6]); set_bg(slide, bg)
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    set_bg(slide, bg)
     band = slide.shapes.add_shape(1, Inches(0), Inches(6.95), Inches(13.333), Inches(.55))
-    band.fill.solid(); band.fill.fore_color.rgb = RGBColor(*accent); band.line.fill.background()
+    band.fill.solid()
+    band.fill.fore_color.rgb = RGBColor(*accent)
+    band.line.fill.background()
     add_text(slide, data["title"], .8, 2.0, 11.7, 1.4, 34, fg, True)
     add_text(slide, data.get("subtitle", ""), 1.0, 3.45, 11.3, .8, 19, fg)
     add_text(slide, author or CREATOR, 1.0, 5.85, 11.3, .45, 12, fg)
 
     for index, item in enumerate(data["slides"], start=1):
-        slide = prs.slides.add_slide(prs.slide_layouts[6]); set_bg(slide, bg)
-        # Accent header strip
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+        set_bg(slide, bg)
         strip = slide.shapes.add_shape(1, Inches(0), Inches(0), Inches(13.333), Inches(.18))
-        strip.fill.solid(); strip.fill.fore_color.rgb = RGBColor(*accent); strip.line.fill.background()
+        strip.fill.solid()
+        strip.fill.fore_color.rgb = RGBColor(*accent)
+        strip.line.fill.background()
         add_text(slide, item["title"], .65, .42, 12.0, .8, 25, fg, True)
         bullets = item.get("bullets", [])
         body = "\n".join("•  " + str(b) for b in bullets)
@@ -1087,28 +1098,118 @@ def build_pptx(data: dict[str, Any], theme: str, author: str,
         add_text(slide, body, .75, 1.55, text_w, 4.9, 19, fg)
         if image_bytes and index in image_bytes:
             try:
-                slide.shapes.add_picture(io.BytesIO(image_bytes[index]), Inches(8.35), Inches(1.7), width=Inches(4.1), height=Inches(3.55))
+                slide.shapes.add_picture(
+                    io.BytesIO(image_bytes[index]),
+                    Inches(8.35), Inches(1.7),
+                    width=Inches(4.1), height=Inches(3.55)
+                )
             except Exception:
                 pass
         add_text(slide, f"{index:02d}", .6, 6.85, 1.0, .3, 10, accent, True, PP_ALIGN.LEFT)
+
     if data.get("sources"):
-        slide = prs.slides.add_slide(prs.slide_layouts[6]); set_bg(slide, bg)
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+        set_bg(slide, bg)
         add_text(slide, "منابع", .7, .55, 11.9, .8, 26, fg, True)
         add_text(slide, "\n".join(f"•  {x}" for x in data["sources"]), .8, 1.6, 11.7, 4.9, 16, fg)
-    out = io.BytesIO(); prs.save(out); return out.getvalue()
+    out = io.BytesIO()
+    prs.save(out)
+    return out.getvalue()
 
 
 def build_speaker_notes(data: dict[str, Any]) -> str:
     chunks = [f"عنوان ارائه: {data.get('title', '')}", ""]
     for i, slide in enumerate(data.get("slides", []), start=1):
-        chunks += [f"اسلاید {i}: {slide.get('title', '')}", slide.get("speaker_notes", "") or "برای این اسلاید یادداشت جداگانه‌ای تولید نشده است.", ""]
+        chunks += [
+            f"اسلاید {i}: {slide.get('title', '')}",
+            slide.get("speaker_notes", "") or "برای این اسلاید یادداشت جداگانه‌ای تولید نشده است.",
+            "",
+        ]
     if data.get("sources"):
         chunks += ["منابع:", *[f"- {x}" for x in data["sources"]]]
     return "\n".join(chunks)
 
 
+# ============================================================
+# 13-A. PERSIAN PDF FONT AUTO-DOWNLOAD
+# ============================================================
+
+DEJAVU_ZIP_URL = (
+    "https://downloads.sourceforge.net/project/dejavu/dejavu/2.37/"
+    "dejavu-sans-ttf-2.37.zip"
+)
+DEJAVU_ZIP_SHA256 = (
+    "5c6e497a2f36552cb5ffb112c413a6af39c0f3c47653662b90b4fa6499822fd7"
+)
+
+
+def get_persian_font_path() -> str:
+    """
+    Find a local Unicode font first. If none is available, download the
+    official DejaVu Sans archive, verify its SHA-256, and cache the TTF.
+    No separate font file needs to be uploaded to the repository.
+    """
+    local_candidates = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "Vazirmatn-Regular.ttf"),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "DejaVuSans.ttf"),
+    ]
+    for candidate in local_candidates:
+        if os.path.isfile(candidate):
+            return candidate
+
+    cache_dir = os.path.join(tempfile.gettempdir(), "vardast_fonts")
+    os.makedirs(cache_dir, exist_ok=True)
+    font_path = os.path.join(cache_dir, "DejaVuSans.ttf")
+    if os.path.isfile(font_path) and os.path.getsize(font_path) > 100_000:
+        return font_path
+
+    try:
+        response = requests.get(
+            DEJAVU_ZIP_URL,
+            timeout=(15, 90),
+            headers={"User-Agent": "Vardast-PDF-Font-Setup/1.0"},
+        )
+        response.raise_for_status()
+        archive_bytes = response.content
+
+        actual_hash = hashlib.sha256(archive_bytes).hexdigest()
+        if actual_hash.lower() != DEJAVU_ZIP_SHA256.lower():
+            raise RuntimeError(
+                "اعتبارسنجی فایل فونت ناموفق بود؛ برای امنیت، فایل ثبت نشد."
+            )
+
+        with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+            matches = [
+                name for name in archive.namelist()
+                if name.replace("\\", "/").endswith("/DejaVuSans.ttf")
+                or name.replace("\\", "/") == "DejaVuSans.ttf"
+            ]
+            if not matches:
+                raise RuntimeError("فایل DejaVuSans.ttf داخل بسته پیدا نشد.")
+            font_bytes = archive.read(matches[0])
+
+        if len(font_bytes) < 100_000:
+            raise RuntimeError("فایل فونت دانلودشده ناقص است.")
+
+        temp_path = font_path + ".tmp"
+        with open(temp_path, "wb") as font_file:
+            font_file.write(font_bytes)
+        os.replace(temp_path, font_path)
+        return font_path
+
+    except Exception as exc:
+        raise RuntimeError(
+            "فونت فارسی روی سرور پیدا نشد و دریافت خودکار آن هم انجام نشد. "
+            "اتصال اینترنت سرور Render و دسترسی به SourceForge را بررسی کن. "
+            f"جزئیات: {str(exc)[:250]}"
+        ) from exc
+
+
 def build_pdf(data: dict[str, Any], author: str) -> bytes:
-    """Create a Persian PDF when a usable Unicode TTF font is available."""
+    """Create a Persian PDF using a local or automatically downloaded TTF font."""
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle
@@ -1116,43 +1217,66 @@ def build_pdf(data: dict[str, Any], author: str) -> bytes:
     from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, PageBreak
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.ttfonts import TTFont
+
     try:
         import arabic_reshaper
         from bidi.algorithm import get_display
     except Exception as exc:
-        raise RuntimeError("برای PDF فارسی، بسته‌های arabic-reshaper و python-bidi باید نصب باشند.") from exc
-    font_candidates = [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed.ttf",
-        "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
-        os.path.join(os.path.dirname(__file__), "Vazirmatn-Regular.ttf"),
-        os.path.join(os.path.dirname(__file__), "DejaVuSans.ttf"),
-    ]
-    font_path = next((f for f in font_candidates if os.path.isfile(f)), None)
-    if not font_path:
-        raise RuntimeError("فونت فارسی مناسب روی سرور پیدا نشد. فایل Vazirmatn-Regular.ttf را کنار app.py قرار بده؛ خروجی PowerPoint همچنان قابل دریافت است.")
+        raise RuntimeError(
+            "برای PDF فارسی، بسته‌های arabic-reshaper و python-bidi باید نصب باشند."
+        ) from exc
+
+    font_path = get_persian_font_path()
     if "VardastPersian" not in pdfmetrics.getRegisteredFontNames():
         pdfmetrics.registerFont(TTFont("VardastPersian", font_path))
+
     def rtl(value):
-        return get_display(arabic_reshaper.reshape(str(value))).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        safe_text = (
+            str(value).replace("&", "&amp;")
+            .replace("<", "&lt;").replace(">", "&gt;")
+        )
+        return get_display(arabic_reshaper.reshape(safe_text))
+
     buffer = io.BytesIO()
-    doc = SimpleDocTemplate(buffer, pagesize=A4, rightMargin=42, leftMargin=42, topMargin=46, bottomMargin=46)
-    title_style = ParagraphStyle("VTitle", fontName="VardastPersian", fontSize=22, leading=34, alignment=TA_CENTER, textColor=colors.HexColor("#19365D"), spaceAfter=18)
-    head_style = ParagraphStyle("VHead", fontName="VardastPersian", fontSize=15, leading=25, alignment=TA_RIGHT, textColor=colors.HexColor("#245A87"), spaceBefore=12, spaceAfter=8)
-    body_style = ParagraphStyle("VBody", fontName="VardastPersian", fontSize=11, leading=21, alignment=TA_RIGHT, spaceAfter=8)
-    story = [Paragraph(rtl(data.get("title", "ارائه ور دست")), title_style), Paragraph(rtl(data.get("subtitle", "")), body_style), Paragraph(rtl(author or CREATOR), body_style), Spacer(1, 16)]
+    doc = SimpleDocTemplate(
+        buffer, pagesize=A4,
+        rightMargin=42, leftMargin=42, topMargin=46, bottomMargin=46
+    )
+    title_style = ParagraphStyle(
+        "VTitle", fontName="VardastPersian", fontSize=22, leading=34,
+        alignment=TA_CENTER, textColor=colors.HexColor("#19365D"), spaceAfter=18
+    )
+    head_style = ParagraphStyle(
+        "VHead", fontName="VardastPersian", fontSize=15, leading=25,
+        alignment=TA_RIGHT, textColor=colors.HexColor("#245A87"),
+        spaceBefore=12, spaceAfter=8
+    )
+    body_style = ParagraphStyle(
+        "VBody", fontName="VardastPersian", fontSize=11, leading=21,
+        alignment=TA_RIGHT, spaceAfter=8
+    )
+
+    story = [
+        Paragraph(rtl(data.get("title", "ارائه ور دست")), title_style),
+        Paragraph(rtl(data.get("subtitle", "")), body_style),
+        Paragraph(rtl(author or CREATOR), body_style),
+        Spacer(1, 16),
+    ]
     for i, slide in enumerate(data.get("slides", []), start=1):
         story.append(Paragraph(rtl(f"{i}. {slide.get('title', '')}"), head_style))
         for bullet in slide.get("bullets", []):
-            story.append(Paragraph(rtl("• " + bullet), body_style))
+            story.append(Paragraph(rtl("• " + str(bullet)), body_style))
         notes = slide.get("speaker_notes", "")
         if notes:
             story.append(Paragraph(rtl("یادداشت ارائه‌دهنده: " + notes), body_style))
         story.append(Spacer(1, 10))
+
     if data.get("sources"):
-        story.append(PageBreak()); story.append(Paragraph(rtl("منابع"), head_style))
-        for source in data["sources"]:
-            story.append(Paragraph(rtl("• " + source), body_style))
+        story.append(PageBreak())
+        story.append(Paragraph(rtl("منابع"), head_style))
+        for source_item in data["sources"]:
+            story.append(Paragraph(rtl("• " + str(source_item)), body_style))
+
     doc.build(story)
     return buffer.getvalue()
 
@@ -1168,20 +1292,34 @@ def render_presentation_studio() -> None:
                 st.caption(f"متن استخراج‌شده: {len(source):,} نویسه")
             except Exception as exc:
                 st.error(f"خواندن فایل ناموفق بود: {exc}")
-        manual = st.text_area("یا متن موردنظر برای ارائه را وارد کن", key="presentation_text", height=180,
-                              placeholder="متن درس، تحقیق، مقاله یا موضوع ارائه را اینجا وارد کن...")
+        manual = st.text_area(
+            "یا متن موردنظر برای ارائه را وارد کن",
+            key="presentation_text", height=180,
+            placeholder="متن درس، تحقیق، مقاله یا موضوع ارائه را اینجا وارد کن..."
+        )
         if manual.strip():
             source = manual.strip()
+
         c1, c2, c3 = st.columns(3)
         with c1:
             title = st.text_input("عنوان ارائه", key="presentation_title", placeholder="مثلاً جامعه‌شناسی درس ششم")
-            audience = st.selectbox("مخاطب", ["دانش‌آموزان", "دانشجویان", "جلسه کاری", "عموم مخاطبان"], key="presentation_audience")
+            audience = st.selectbox(
+                "مخاطب", ["دانش‌آموزان", "دانشجویان", "جلسه کاری", "عموم مخاطبان"],
+                key="presentation_audience"
+            )
         with c2:
             slide_count = st.slider("تعداد اسلایدهای محتوایی", 4, 16, 8, key="presentation_slide_count")
-            theme = st.selectbox("قالب طراحی", ["سرمه‌ای رسمی", "سبز آموزشی", "بنفش مدرن", "روشن مینیمال"], key="presentation_theme")
+            theme = st.selectbox(
+                "قالب طراحی", ["سرمه‌ای رسمی", "سبز آموزشی", "بنفش مدرن", "روشن مینیمال"],
+                key="presentation_theme"
+            )
         with c3:
             author = st.text_input("نام ارائه‌دهنده", key="presentation_author", value="")
-            add_images = st.checkbox("تولید تصویر برای اسلایدها (زمان‌بر و وابسته به سرویس تصویر)", value=False, key="presentation_images")
+            add_images = st.checkbox(
+                "تولید تصویر برای اسلایدها (زمان‌بر و وابسته به سرویس تصویر)",
+                value=False, key="presentation_images"
+            )
+
         if st.button("✨ ساخت محتوای ارائه", key="build_presentation", use_container_width=True):
             if len(source.strip()) < 80:
                 st.warning("برای ساخت ارائه دقیق، متن منبع را وارد کن (حداقل ۸۰ نویسه).")
@@ -1194,6 +1332,7 @@ def render_presentation_studio() -> None:
                     st.success(f"{len(data['slides'])} اسلاید آماده شد. می‌توانی محتوا را بررسی کنی.")
                 except Exception as exc:
                     show_error("ساخت ارائه ناموفق بود", exc)
+
         data = st.session_state.get("presentation_data")
         if data:
             st.markdown(f"### {data.get('title', 'پیش‌نمایش ارائه')}")
@@ -1202,38 +1341,71 @@ def render_presentation_studio() -> None:
                 with st.expander(f"اسلاید {i}: {slide.get('title', '')}", expanded=(i == 1)):
                     st.write("**عنوان اسلاید**")
                     new_title = st.text_input("عنوان", value=slide.get("title", ""), key=f"pres_title_{i}")
-                    new_bullets = st.text_area("نکات روی اسلاید (هر نکته در یک خط)", value="\n".join(slide.get("bullets", [])), key=f"pres_bullets_{i}", height=110)
-                    notes = st.text_area("یادداشت ارائه‌دهنده", value=slide.get("speaker_notes", ""), key=f"pres_notes_{i}", height=100)
-                    revised.append({**slide, "title": new_title, "bullets": [x.strip(" •-") for x in new_bullets.splitlines() if x.strip()], "speaker_notes": notes})
+                    new_bullets = st.text_area(
+                        "نکات روی اسلاید (هر نکته در یک خط)",
+                        value="\n".join(slide.get("bullets", [])),
+                        key=f"pres_bullets_{i}", height=110
+                    )
+                    notes = st.text_area(
+                        "یادداشت ارائه‌دهنده", value=slide.get("speaker_notes", ""),
+                        key=f"pres_notes_{i}", height=100
+                    )
+                    revised.append({
+                        **slide,
+                        "title": new_title,
+                        "bullets": [x.strip(" •-") for x in new_bullets.splitlines() if x.strip()],
+                        "speaker_notes": notes,
+                    })
+
             data = {**data, "slides": revised}
             st.session_state.presentation_data = data
+
             if add_images and st.button("🖼️ ساخت تصاویر اسلایدها", key="presentation_generate_images"):
                 for i, slide in enumerate(data["slides"], start=1):
                     if slide.get("image_prompt"):
                         try:
                             with st.spinner(f"ساخت تصویر اسلاید {i}..."):
-                                st.session_state.presentation_images[i] = generate_image(slide["image_prompt"], "واقع‌گرایانه", "افقی")
+                                st.session_state.presentation_images[i] = generate_image(
+                                    slide["image_prompt"], "واقع‌گرایانه", "افقی"
+                                )
                         except Exception as exc:
                             st.warning(f"تصویر اسلاید {i} ساخته نشد: {exc}")
+
             col_a, col_b, col_c = st.columns(3)
             with col_a:
                 try:
-                    pptx_data = build_pptx(data, theme, author, st.session_state.get("presentation_images", {}))
-                    st.download_button("⬇️ دانلود PowerPoint", pptx_data, safe_filename(data.get("title", "vardast_presentation"), "pptx"), "application/vnd.openxmlformats-officedocument.presentationml.presentation", use_container_width=True)
+                    pptx_data = build_pptx(
+                        data, theme, author,
+                        st.session_state.get("presentation_images", {})
+                    )
+                    st.download_button(
+                        "⬇️ دانلود PowerPoint", pptx_data,
+                        safe_filename(data.get("title", "vardast_presentation"), "pptx"),
+                        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                        use_container_width=True
+                    )
                 except Exception as exc:
                     show_error("ساخت PowerPoint ناموفق بود", exc)
             with col_b:
-                st.download_button("🗒️ یادداشت ارائه‌دهنده", build_speaker_notes(data), safe_filename(data.get("title", "speaker_notes"), "txt"), "text/plain", use_container_width=True)
+                st.download_button(
+                    "🗒️ یادداشت ارائه‌دهنده", build_speaker_notes(data),
+                    safe_filename(data.get("title", "speaker_notes"), "txt"),
+                    "text/plain", use_container_width=True
+                )
             with col_c:
                 try:
                     pdf_data = build_pdf(data, author)
-                    st.download_button("📄 دانلود PDF", pdf_data, safe_filename(data.get("title", "vardast_presentation"), "pdf"), "application/pdf", use_container_width=True)
+                    st.download_button(
+                        "📄 دانلود PDF", pdf_data,
+                        safe_filename(data.get("title", "vardast_presentation"), "pdf"),
+                        "application/pdf", use_container_width=True
+                    )
                 except Exception as exc:
                     st.info(f"خروجی PDF فعلاً آماده نیست: {exc}")
 
 
 # ============================================================
-# 13. EXPORT PANEL + STATS + BRANCHING
+# 14. EXPORT PANEL + STATS + BRANCHING
 # ============================================================
 
 def render_export_panel() -> None:
@@ -1289,7 +1461,7 @@ def create_branch() -> None:
 
 
 # ============================================================
-# 14. SEND MESSAGE
+# 15. SEND MESSAGE
 # ============================================================
 
 def handle_user_prompt(prompt: str, uploaded: Any = None, extra_text: str = "") -> None:
@@ -1324,7 +1496,7 @@ def handle_user_prompt(prompt: str, uploaded: Any = None, extra_text: str = "") 
 
 
 # ============================================================
-# 15. MAIN
+# 16. MAIN
 # ============================================================
 
 def main() -> None:
