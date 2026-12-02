@@ -14,7 +14,7 @@ Environment variables:
     GROQ_VISION_MODEL
     SUPABASE_URL
     SUPABASE_ANON_KEY
-    POLLINATIONS_API_KEY
+    # Optional free-tier image providers: CF_ACCOUNT_ID, CF_API_TOKEN, POLLINATIONS_API_KEY.
 """
 
 from __future__ import annotations
@@ -63,7 +63,6 @@ GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
 GROQ_VISION_MODEL = os.getenv("GROQ_VISION_MODEL", "").strip()
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
 SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "").strip()
-POLLINATIONS_API_KEY = os.getenv("POLLINATIONS_API_KEY", "").strip()
 
 SYSTEM_PROMPT = """
 تو «ور دست» هستی؛ یک دستیار هوشمند دقیق، خوش‌برخورد و کاربردی.
@@ -165,6 +164,7 @@ DEFAULTS = {
     "image_size": "مربع", "negative_prompt": "",
     "image_count": 1, "last_uploaded_text": "",
     "presentation_data": None, "presentation_images": {},
+    "app_section": "گفتگو",
 }
 for key, value in DEFAULTS.items():
     if key not in st.session_state:
@@ -600,34 +600,128 @@ def improve_image_prompt(prompt: str) -> str:
     return (result.choices[0].message.content or prompt).strip()
 
 
-def generate_image(prompt: str, style: str, size: str, negative: str = "") -> bytes:
-    if not prompt.strip():
-        raise ValueError("توضیح تصویر خالی است.")
-    translated = improve_image_prompt(prompt.strip())
-    dimensions = {"مربع": (1024, 1024), "عمودی": (768, 1024), "افقی": (1024, 768)}
-    width, height = dimensions[size]
-    full_prompt = f"{translated}, {IMAGE_STYLES[style]}"
-    if negative.strip():
-        full_prompt += ", avoid: " + negative.strip()
-    encoded = urllib.parse.quote(full_prompt, safe="")
-    headers = {"Authorization": f"Bearer {POLLINATIONS_API_KEY}"} if POLLINATIONS_API_KEY else {}
-    if POLLINATIONS_API_KEY:
-        url = f"https://gen.pollinations.ai/image/{encoded}?model=flux&width={width}&height={height}"
-    else:
-        url = f"https://image.pollinations.ai/prompt/{encoded}?width={width}&height={height}&nologo=true"
-    last_error = "سرویس تصویرسازی پاسخ معتبر نداد."
-    for attempt in range(3):
-        try:
-            response = requests.get(url, headers=headers, timeout=(20, 150))
-            if response.status_code == 200 and response.headers.get("content-type", "").startswith("image/"):
-                return response.content
-            last_error = f"پاسخ سرویس: HTTP {response.status_code}"
-        except Exception as exc:
-            last_error = str(exc)
-        if attempt < 2:
-            time.sleep(2)
-    raise RuntimeError(last_error)
+def generate_image(prompt: str, style: str, size: str, negative: str = "", provider: str = "Auto") -> bytes:
+    """Generate an image using a free-provider fallback chain.
 
+    Order in Auto mode:
+      1) Cloudflare Workers AI (only when CF_ACCOUNT_ID and CF_API_TOKEN exist)
+      2) Pollinations Gen API (only when POLLINATIONS_API_KEY exists)
+      3) Pollinations legacy public endpoint (best-effort; availability is not guaranteed)
+
+    No paid image API is used. Free quotas and provider availability can change.
+    """
+    if not prompt or not prompt.strip():
+        raise ValueError("توضیح تصویر خالی است.")
+
+    translated = improve_image_prompt(prompt.strip())
+    style_description = IMAGE_STYLES.get(style, IMAGE_STYLES["واقع‌گرایانه"])
+    full_prompt = (
+        "Create a polished visual for a Persian educational presentation. "
+        f"Subject: {translated}. Visual style: {style_description}. "
+        "Professional art direction, clear focal point, balanced composition, "
+        "refined details, presentation-friendly framing. "
+        "Do not include text, letters, logos, watermarks, labels, or captions."
+    )
+    if negative and negative.strip():
+        full_prompt += " Avoid: " + negative.strip()
+
+    dimensions = {"مربع": (1024, 1024), "عمودی": (768, 1024), "افقی": (1024, 768)}
+    width, height = dimensions.get(size, dimensions["مربع"])
+    errors: list[str] = []
+    selected = (provider or "Auto").strip().lower()
+
+    def valid_image(data: bytes, content_type: str = "") -> bool:
+        return bool(data) and (data.startswith(b"\x89PNG\r\n\x1a\n") or data.startswith(b"\xff\xd8\xff") or "image/" in content_type.lower())
+
+    # Provider 1: Cloudflare Workers AI. Credentials are optional.
+    cf_account = os.getenv("CF_ACCOUNT_ID", "").strip()
+    cf_token = os.getenv("CF_API_TOKEN", "").strip()
+    use_cloudflare = selected in ("auto", "cloudflare", "cloudflare workers ai")
+    if use_cloudflare and cf_account and cf_token:
+        try:
+            endpoint = (
+                "https://api.cloudflare.com/client/v4/accounts/"
+                f"{cf_account}/ai/run/@cf/stabilityai/stable-diffusion-xl-base-1.0"
+            )
+            response = requests.post(
+                endpoint,
+                headers={"Authorization": f"Bearer {cf_token}", "Content-Type": "application/json"},
+                json={
+                    "prompt": full_prompt,
+                    "negative_prompt": negative.strip() if negative else "text, watermark, logo",
+                    "width": width,
+                    "height": height,
+                    "num_steps": 20,
+                },
+                timeout=(20, 180),
+            )
+            if response.ok:
+                content_type = response.headers.get("content-type", "")
+                if valid_image(response.content, content_type):
+                    return response.content
+                # Some Workers AI responses wrap image bytes as base64 JSON.
+                try:
+                    payload = response.json()
+                    result = payload.get("result", payload) if isinstance(payload, dict) else {}
+                    encoded_image = result.get("image") if isinstance(result, dict) else None
+                    if encoded_image:
+                        image_bytes = base64.b64decode(encoded_image)
+                        if valid_image(image_bytes, "image/png"):
+                            return image_bytes
+                except Exception:
+                    pass
+                errors.append("Cloudflare: پاسخ موفق بود اما تصویر قابل‌خواندن نبود")
+            else:
+                errors.append(f"Cloudflare HTTP {response.status_code}: {response.text[:220]}")
+        except Exception as exc:
+            errors.append(f"Cloudflare: {exc}")
+    elif use_cloudflare and (cf_account or cf_token):
+        errors.append("Cloudflare: هر دو متغیر CF_ACCOUNT_ID و CF_API_TOKEN باید تنظیم شوند")
+
+    # Provider 2: authenticated Pollinations Gen API.
+    pollinations_key = os.getenv("POLLINATIONS_API_KEY", "").strip()
+    use_pollinations = selected in ("auto", "pollinations", "pollinations gen")
+    if use_pollinations and pollinations_key:
+        try:
+            encoded = urllib.parse.quote(full_prompt, safe="")
+            endpoint = f"https://gen.pollinations.ai/image/{encoded}"
+            response = requests.get(
+                endpoint,
+                params={"width": width, "height": height, "nologo": "true"},
+                headers={"Authorization": f"Bearer {pollinations_key}"},
+                timeout=(20, 180),
+            )
+            if response.ok and valid_image(response.content, response.headers.get("content-type", "")):
+                return response.content
+            errors.append(f"Pollinations Gen HTTP {response.status_code}: {response.text[:180]}")
+        except Exception as exc:
+            errors.append(f"Pollinations Gen: {exc}")
+
+    # Provider 3: legacy public endpoint. Best effort only; no uptime/free quota is promised.
+    if selected in ("auto", "pollinations", "legacy", "pollinations legacy"):
+        encoded = urllib.parse.quote(full_prompt, safe="")
+        endpoint = f"https://image.pollinations.ai/prompt/{encoded}"
+        for attempt in range(2):
+            try:
+                response = requests.get(
+                    endpoint,
+                    params={"width": width, "height": height, "nologo": "true"},
+                    headers={"User-Agent": "Vardast/1.0"},
+                    timeout=(20, 150),
+                )
+                if response.ok and valid_image(response.content, response.headers.get("content-type", "")):
+                    return response.content
+                errors.append(f"Pollinations legacy HTTP {response.status_code}")
+            except Exception as exc:
+                errors.append(f"Pollinations legacy: {exc}")
+            if attempt == 0:
+                time.sleep(2)
+
+    detail = " | ".join(errors[-4:]) if errors else "هیچ سرویس تصویرسازی با تنظیمات فعلی فعال نیست."
+    raise RuntimeError(
+        "ساخت تصویر از سرویس‌های رایگان انجام نشد. اگر Cloudflare داری، "
+        "CF_ACCOUNT_ID و CF_API_TOKEN را تنظیم کن؛ یا بعداً دوباره تلاش کن.\n" + detail
+    )
 
 def save_image_record(prompt: str, style: str, size: str) -> None:
     if not db_ready():
@@ -737,6 +831,16 @@ def render_sidebar() -> None:
         st.markdown("## ⚡ منوی ور دست")
         st.caption(f"حساب فعال: {current_email()}")
         st.markdown('<span class="status-pill">● حساب متصل</span>', unsafe_allow_html=True)
+
+        st.divider()
+        st.markdown("### 🧭 بخش‌های ور دست")
+        st.radio(
+            "انتخاب بخش",
+            ["گفتگو", "🎓 آکادمی ور دست"],
+            key="app_section",
+            label_visibility="collapsed",
+        )
+        st.divider()
 
         if st.button("＋ گفتگوی جدید", use_container_width=True, type="primary"):
             create_new_chat()
@@ -987,17 +1091,43 @@ def _extract_json_object(raw: str) -> dict[str, Any]:
     return data
 
 
+def expand_presentation_material(source_text: str, request: str) -> str:
+    """Generate a clearly separated and editable supplementary knowledge section."""
+    if groq is None:
+        raise RuntimeError("متغیر GROQ_API_KEY تنظیم نشده است.")
+    if not request.strip():
+        raise ValueError("درخواست تکمیل مطلب را بنویس.")
+    result = groq.chat.completions.create(
+        model=GROQ_MODEL,
+        messages=[
+            {"role": "system", "content": "تو پژوهشگر آموزشی دقیق هستی. اطلاعات تکمیلی را از دانش عمومی توضیح بده؛ هرگز وانمود نکن این اطلاعات در متن منبع بوده‌اند. درباره موارد نامطمئن صریح باش و منبع جعلی نساز."},
+            {"role": "user", "content": f"متن مرجع:\n{source_text[:18000]}\n\nدرخواست کاربر:\n{request}\n\nفقط یک بخش تکمیلی مستقل، منظم و قابل ویرایش بنویس."},
+        ],
+        temperature=0.25, max_tokens=1800,
+    )
+    return (result.choices[0].message.content or "").strip()
+
+
 def create_presentation_outline(source_text: str, title: str, audience: str,
                                  slide_count: int, style: str) -> dict[str, Any]:
     if groq is None:
         raise RuntimeError("متغیر GROQ_API_KEY در تنظیمات Render تنظیم نشده است.")
-    instruction = f"""از متن ورودی یک ارائه فارسی و دقیق بساز. فقط JSON معتبر برگردان و هیچ متن اضافه‌ای ننویس.
+    instruction = f"""یک ارائه فارسی حرفه‌ای، دقیق، منسجم و قابل تدریس بساز. فقط JSON معتبر برگردان.
 ساختار: {{"title":"...","subtitle":"...","slides":[{{"title":"...","bullets":["..."],"speaker_notes":"...","image_prompt":"..."}}],"sources":["..."]}}
-قوانین: دقیقاً بین 3 تا {slide_count} اسلاید محتوایی بساز؛ هر اسلاید 2 تا 5 bullet کوتاه داشته باشد؛ متن روی اسلاید موجز و مناسب نمایش باشد؛ یادداشت ارائه‌دهنده توضیح کامل‌تر و قابل گفتن داشته باشد؛ از جعل منبع خودداری کن و فقط منابعی را بیاور که در متن ورودی وجود دارند؛ اسلاید اول مقدمه و آخر جمع‌بندی باشد؛ اگر داده‌ای در متن نیست اختراع نکن.
+قواعد اجباری:
+- دقیقاً {slide_count} اسلاید محتوایی بساز؛ اسلاید عنوان و منابع جدا هستند.
+- متن را تحلیل کن و موضوع اصلی، زیرموضوع‌ها، مفاهیم کلیدی، شواهد، مثال‌ها و نتیجه‌گیری را با ترتیب آموزشی و منطقی بچین.
+- هر اسلاید 2 تا 4 نکته کوتاه و دقیق داشته باشد؛ از تکرار و پاراگراف‌های طولانی پرهیز کن.
+- یادداشت سخنران برای هر اسلاید توضیح روان‌تر و کامل‌تری بدهد تا ارائه‌دهنده بتواند از روی آن صحبت کند.
+- محتوای اصلی فقط از متن منبع استخراج شود؛ آمار، نقل‌قول، نام، تاریخ یا منبع حدس نزن.
+- اگر متن منبع برای ادعایی کافی نیست، آن ادعا را حذف کن یا صریحاً بگو در منبع مشخص نشده است.
+- اسلاید اول مقدمه و هدف و اسلاید آخر جمع‌بندی باشد.
+- برای هر اسلاید image_prompt انگلیسی و توصیفی بنویس؛ تصویر مفهوم همان اسلاید را نشان دهد و فاقد نوشته و لوگو باشد.
+- متن فارسی معیار، خوش‌خوان، بدون غلط و متناسب با مخاطب باشد.
 عنوان: {title or 'ارائه'}
 مخاطب: {audience}
-سبک: {style}
-متن منبع:\n{source_text[:26000]}"""
+قالب بصری: {style}
+متن مرجع (اولویت‌دار):\n{source_text[:26000]}"""
     result = groq.chat.completions.create(
         model=GROQ_MODEL,
         messages=[
@@ -1300,6 +1430,32 @@ def render_presentation_studio() -> None:
         if manual.strip():
             source = manual.strip()
 
+        st.markdown("#### 🧠 تکمیل مطلب با دانش ور دست")
+        st.caption("توضیح، مثال و اطلاعات تکمیلی را جدا از متن اصلی تولید می‌کنیم تا با منبع اشتباه نشود.")
+        enrichment_request = st.text_area(
+            "چه چیزی به مطلب اضافه شود؟", key="presentation_enrichment_request", height=85,
+            placeholder="مثلاً مفاهیم دشوار را ساده توضیح بده، دو مثال آموزشی اضافه کن و کاربردهای موضوع را شرح بده..."
+        )
+        if st.button("✨ تولید بخش تکمیلی با دانش ور دست", key="presentation_enrich_button", use_container_width=True):
+            if len(source.strip()) < 30:
+                st.warning("ابتدا متن منبع را وارد یا بارگذاری کن.")
+            elif not enrichment_request.strip():
+                st.warning("درخواست تکمیل مطلب را بنویس.")
+            else:
+                try:
+                    with st.spinner("ور دست در حال آماده‌سازی اطلاعات تکمیلی است..."):
+                        st.session_state.presentation_extra_knowledge = expand_presentation_material(source, enrichment_request)
+                    st.success("بخش تکمیلی آماده شد؛ قبل از افزودن به ارائه آن را بررسی و ویرایش کن.")
+                except Exception as exc:
+                    show_error("تکمیل مطلب انجام نشد", exc)
+        extra_knowledge = st.text_area(
+            "متن تکمیلی (قابل ویرایش)", key="presentation_extra_knowledge", height=140,
+            placeholder="اطلاعات تکمیلی اینجا قرار می‌گیرد؛ می‌توانی اصلاحش کنی یا پاکش کنی."
+        )
+        source_for_presentation = source.strip()
+        if extra_knowledge.strip():
+            source_for_presentation += "\n\n---\nبخش تکمیلی تولیدشده با دانش ور دست (جدا از متن منبع):\n" + extra_knowledge.strip()
+
         c1, c2, c3 = st.columns(3)
         with c1:
             title = st.text_input("عنوان ارائه", key="presentation_title", placeholder="مثلاً جامعه‌شناسی درس ششم")
@@ -1316,17 +1472,18 @@ def render_presentation_studio() -> None:
         with c3:
             author = st.text_input("نام ارائه‌دهنده", key="presentation_author", value="")
             add_images = st.checkbox(
-                "تولید تصویر برای اسلایدها (زمان‌بر و وابسته به سرویس تصویر)",
+                "تولید تصویر حرفه‌ای برای اسلایدها",
                 value=False, key="presentation_generate_images"
             )
+            st.caption("تصویرساز چندمسیره: ابتدا Cloudflare Workers AI در صورت تنظیم CF_ACCOUNT_ID و CF_API_TOKEN، سپس Pollinations با کلید اختیاری و در پایان مسیر عمومی قدیمی به‌صورت تلاش جایگزین. سهمیه و دسترسی رایگان سرویس‌ها تضمین دائمی ندارد.")
 
         if st.button("✨ ساخت محتوای ارائه", key="build_presentation", use_container_width=True):
-            if len(source.strip()) < 80:
+            if len(source_for_presentation.strip()) < 80:
                 st.warning("برای ساخت ارائه دقیق، متن منبع را وارد کن (حداقل ۸۰ نویسه).")
             else:
                 try:
-                    with st.spinner("در حال طراحی ساختار و متن اسلایدها..."):
-                        data = create_presentation_outline(source, title, audience, slide_count, theme)
+                    with st.spinner("در حال تحلیل منبع و طراحی ساختار ارائه..."):
+                        data = create_presentation_outline(source_for_presentation, title, audience, slide_count, theme)
                     st.session_state.presentation_data = data
                     st.session_state.presentation_images = {}
                     st.success(f"{len(data['slides'])} اسلاید آماده شد. می‌توانی محتوا را بررسی کنی.")
@@ -1366,7 +1523,7 @@ def render_presentation_studio() -> None:
                         try:
                             with st.spinner(f"ساخت تصویر اسلاید {i}..."):
                                 st.session_state.presentation_images[i] = generate_image(
-                                    slide["image_prompt"], "واقع‌گرایانه", "افقی"
+                                    slide["image_prompt"], "واقع‌گرایانه", "افقی",
                                 )
                         except Exception as exc:
                             st.warning(f"تصویر اسلاید {i} ساخته نشد: {exc}")
@@ -1495,6 +1652,102 @@ def handle_user_prompt(prompt: str, uploaded: Any = None, extra_text: str = "") 
                     show_error("پاسخ‌گویی ور دست ناموفق بود", exc)
 
 
+
+
+# ============================================================
+# 15-A. VARDast ACADEMY LANDING PAGE
+# ============================================================
+
+def render_academy_page() -> None:
+    """Render the academy landing page without disturbing chat state."""
+    st.markdown(
+        """
+        <div class="hero">
+            <h1>🎓 آکادمی ور دست</h1>
+            <p>یادگیری هوشمند؛ از آموزش تا تسلط</p>
+            <span class="small-muted">آموزش، تمرین و ارزیابی در یک محیط هوشمند</span>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    st.markdown("## به آکادمی ور دست خوش آمدی")
+    st.caption("ابزار آموزشی موردنظرت را انتخاب کن. بخش‌ها به‌تدریج فعال می‌شوند.")
+
+    col1, col2 = st.columns(2)
+    with col1:
+        with st.container(border=True):
+            st.markdown("### 👨‍🏫 معلم خصوصی هوشمند")
+            st.write(
+                "درس‌ها را مرحله‌به‌مرحله یاد بگیر، مثال ببین و "
+                "سؤالاتت را از معلم هوشمند بپرس."
+            )
+            st.button(
+                "ورود به معلم خصوصی",
+                key="academy_tutor_button",
+                use_container_width=True,
+                disabled=True,
+            )
+            st.caption("در مرحله بعدی توسعه فعال می‌شود.")
+
+        with st.container(border=True):
+            st.markdown("### 🃏 فلش‌کارت هوشمند")
+            st.write(
+                "از مطالب درسی کارت‌های پرسش و پاسخ بساز و "
+                "نکات مهم را مرور کن."
+            )
+            st.button(
+                "ورود به فلش‌کارت",
+                key="academy_flashcard_button",
+                use_container_width=True,
+                disabled=True,
+            )
+            st.caption("در مرحله بعدی توسعه فعال می‌شود.")
+
+    with col2:
+        with st.container(border=True):
+            st.markdown("### 📝 آزمون‌ساز هوشمند")
+            st.write(
+                "از متن درس یا فایل PDF آزمون بساز و "
+                "پاسخ‌هایت را ارزیابی کن."
+            )
+            st.button(
+                "ورود به آزمون‌ساز",
+                key="academy_exam_button",
+                use_container_width=True,
+                disabled=True,
+            )
+            st.caption("در مرحله بعدی توسعه فعال می‌شود.")
+
+        with st.container(border=True):
+            st.markdown("### 📊 کارنامه یادگیری")
+            st.write(
+                "نتایج آزمون‌ها، میزان پیشرفت و "
+                "مباحث نیازمند تمرین را مشاهده کن."
+            )
+            st.button(
+                "مشاهده کارنامه",
+                key="academy_progress_button",
+                use_container_width=True,
+                disabled=True,
+            )
+            st.caption("پس از راه‌اندازی آزمون‌ها فعال می‌شود.")
+
+    st.divider()
+    st.markdown("### 🚀 مسیر یادگیری")
+    st.info(
+        "در آکادمی ور دست می‌توانی از انتخاب درس شروع کنی، "
+        "با معلم هوشمند یاد بگیری، آزمون بدهی و پیشرفت خودت را دنبال کنی."
+    )
+
+    st.markdown("---")
+    st.markdown(
+        f"<div class='small-muted' style='text-align:center'>"
+        f"⚡ {APP_NAME} · ساخته‌شده توسط {CREATOR}</div>",
+        unsafe_allow_html=True,
+    )
+
+
 # ============================================================
 # 16. MAIN
 # ============================================================
@@ -1515,6 +1768,11 @@ def main() -> None:
         """,
         unsafe_allow_html=True,
     )
+
+    # نمایش آکادمی مستقل از گفتگو است؛ وضعیت گفتگوی فعلی حفظ می‌شود.
+    if st.session_state.app_section == "🎓 آکادمی ور دست":
+        render_academy_page()
+        return
 
     if not st.session_state.active_chat:
         if st.session_state.chats:
