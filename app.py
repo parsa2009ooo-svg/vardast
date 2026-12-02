@@ -1733,6 +1733,64 @@ def handle_user_prompt(prompt: str, uploaded: Any = None, extra_text: str = "") 
 # ============================================================
 
 
+def academy_load_persistent_data() -> None:
+    """Load the signed-in user's academy data once per account/session."""
+    uid = current_user_id()
+    if not uid or not db_ready():
+        return
+    if st.session_state.get("academy_persist_loaded_user") == uid:
+        return
+    try:
+        response = (
+            supabase.table("academy_profiles")
+            .select("data")
+            .eq("user_id", uid)
+            .limit(1)
+            .execute()
+        )
+        rows = response.data or []
+        if rows and isinstance(rows[0].get("data"), dict):
+            payload = rows[0]["data"]
+            st.session_state.academy_progress = payload.get("progress", []) if isinstance(payload.get("progress", []), list) else []
+            st.session_state.tutor_messages = payload.get("tutor_messages", []) if isinstance(payload.get("tutor_messages", []), list) else []
+            st.session_state.academy_flashcards = payload.get("flashcards", []) if isinstance(payload.get("flashcards", []), list) else []
+        st.session_state.academy_persist_loaded_user = uid
+        st.session_state.academy_persist_error = ""
+    except Exception as exc:
+        st.session_state.academy_persist_error = str(exc)[:240]
+
+
+def academy_save_persistent_data(show_feedback: bool = False) -> bool:
+    """Save academy progress, tutor history and flashcards to the user's row."""
+    uid = current_user_id()
+    if not uid or not db_ready():
+        if show_feedback:
+            st.info("برای ذخیره دائمی، ابتدا وارد حساب کاربری شو و جدول آکادمی را در Supabase بساز.")
+        return False
+    if st.session_state.get("academy_persist_loaded_user") != uid:
+        academy_load_persistent_data()
+    payload = {
+        "progress": st.session_state.get("academy_progress", [])[-200:],
+        "tutor_messages": st.session_state.get("tutor_messages", [])[-30:],
+        "flashcards": st.session_state.get("academy_flashcards", [])[:50],
+    }
+    try:
+        supabase.table("academy_profiles").upsert(
+            {"user_id": uid, "data": payload, "updated_at": datetime.now(timezone.utc).isoformat()},
+            on_conflict="user_id",
+        ).execute()
+        st.session_state.academy_persist_error = ""
+        st.session_state.academy_persist_loaded_user = uid
+        if show_feedback:
+            st.success("پیشرفت آموزشی در حساب کاربری ذخیره شد.")
+        return True
+    except Exception as exc:
+        st.session_state.academy_persist_error = str(exc)[:240]
+        if show_feedback:
+            st.warning("ذخیره دائمی انجام نشد. ساخت جدول و سیاست‌های دسترسی Supabase را بررسی کن.")
+        return False
+
+
 def tutor_get_reply(task: str, user_text: str = "", source_text: str = "") -> str:
     """Generate a tutoring response without mixing it into the general chat."""
     if groq is None:
@@ -1789,6 +1847,7 @@ def tutor_get_reply(task: str, user_text: str = "", source_text: str = "") -> st
 def tutor_add_message(role: str, content: str) -> None:
     st.session_state.tutor_messages.append({"role": role, "content": content})
     st.session_state.tutor_messages = st.session_state.tutor_messages[-30:]
+    academy_save_persistent_data()
 
 
 def tutor_run(task: str, user_text: str = "") -> None:
@@ -1866,6 +1925,7 @@ def render_tutor_workspace() -> None:
     with d1:
         if st.button("🧹 پاک‌کردن گفت‌وگوی آموزشی", use_container_width=True):
             st.session_state.tutor_messages = []
+            academy_save_persistent_data()
             st.rerun()
     with d2:
         if st.session_state.tutor_messages:
@@ -1918,6 +1978,7 @@ def academy_generate_flashcards() -> None:
     st.session_state.academy_flashcards = cards
     st.session_state.flashcard_index = 0
     st.session_state.flashcard_revealed = False
+    academy_save_persistent_data()
 
 
 def render_flashcards() -> None:
@@ -2022,6 +2083,7 @@ def render_academy_quiz() -> None:
             percent = round(score / len(questions) * 100)
             st.session_state.academy_quiz_result = {"score": score, "total": len(questions), "percent": percent, "details": details, "date": datetime.now().strftime("%Y-%m-%d %H:%M")}
             st.session_state.academy_progress.append({"date": st.session_state.academy_quiz_result["date"], "subject": st.session_state.get("tutor_subject", "درس انتخابی"), "score": score, "total": len(questions), "percent": percent})
+            academy_save_persistent_data()
             st.rerun()
     else:
         st.metric("نتیجه آزمون", f"{result['score']} از {result['total']}", f"{result['percent']}٪")
@@ -2057,7 +2119,7 @@ def render_academy_report() -> None:
     for item in reversed(records[-10:]):
         st.markdown(f"**{item['subject']}** · {item['date']}  ")
         st.progress(item["percent"] / 100, text=f"{item['score']} از {item['total']} — {item['percent']}٪")
-    st.caption("این کارنامه فعلاً در نشست فعلی مرورگر نگهداری می‌شود؛ با پایان نشست یا پاک‌شدن داده‌های مرورگر ممکن است از بین برود.")
+    st.caption("نتایج آزمون‌ها در صورت آماده‌بودن جدول آکادمی در Supabase، به حساب کاربری متصل ذخیره می‌شوند.")
     report_text = "\n".join(f"{x['date']} | {x['subject']} | {x['score']}/{x['total']} | {x['percent']}%" for x in records)
     st.download_button("⬇️ دریافت کارنامه", report_text, file_name="vardast_learning_report.txt", mime="text/plain", use_container_width=True)
 
@@ -2081,6 +2143,10 @@ def render_academy_page() -> None:
     for key, value in defaults.items():
         if key not in st.session_state:
             st.session_state[key] = value.copy() if isinstance(value, (list, dict)) else value
+
+    academy_load_persistent_data()
+    if st.session_state.get("academy_persist_error"):
+        st.caption("ذخیره‌سازی ابری آکادمی هنوز آماده نیست؛ اطلاعات این نشست همچنان در دسترس است.")
 
     tab1, tab2, tab3, tab4 = st.tabs(["👨‍🏫 معلم خصوصی", "🧠 فلش‌کارت", "📝 آزمون‌ساز", "📊 کارنامه"])
     with tab1:
