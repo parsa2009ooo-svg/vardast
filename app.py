@@ -1692,10 +1692,16 @@ def render_tutor_workspace() -> None:
         with st.chat_message("assistant" if item["role"] == "assistant" else "user"):
             st.markdown(item["content"])
 
-    prompt = st.chat_input("از معلم خصوصی سؤال بپرس...")
-    if prompt:
-        tutor_run("chat", prompt)
-        st.rerun()
+    # فرم معمولی به‌جای st.chat_input؛ در موبایل و داخل تب‌ها قابل‌اعتمادتر است.
+    with st.form("tutor_chat_form", clear_on_submit=True):
+        prompt = st.text_input("پیام به معلم خصوصی", placeholder="سؤالت را اینجا بنویس...")
+        send = st.form_submit_button("📨 ارسال پیام", use_container_width=True, type="primary")
+    if send:
+        if prompt.strip():
+            tutor_run("chat", prompt.strip())
+            st.rerun()
+        else:
+            st.warning("اول سؤال یا پیام خودت را بنویس.")
 
     d1, d2 = st.columns(2)
     with d1:
@@ -1708,32 +1714,221 @@ def render_tutor_workspace() -> None:
             st.download_button("⬇️ دریافت متن جلسه", transcript, file_name="vardast_tutor_session.txt", mime="text/plain", use_container_width=True)
 
 
+def academy_generate_json(prompt: str) -> Any:
+    """Ask Groq for structured academy content and parse its JSON response."""
+    if groq is None:
+        raise RuntimeError("کلید GROQ_API_KEY در تنظیمات Render تعریف نشده است.")
+    result = groq.chat.completions.create(
+        model=GROQ_MODEL,
+        messages=[
+            {"role": "system", "content": "فقط JSON معتبر برگردان. هیچ توضیح، مقدمه یا Markdown بیرون از JSON ننویس. محتوای آموزشی فارسی، دقیق و متناسب با پایه دانش‌آموز باشد."},
+            {"role": "user", "content": prompt},
+        ],
+        temperature=0.35,
+        max_tokens=3000,
+    )
+    raw = (result.choices[0].message.content or "").strip()
+    raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.I)
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        match = re.search(r"\{.*\}|\[.*\]", raw, flags=re.S)
+        if match:
+            return json.loads(match.group(0))
+        raise ValueError("پاسخ هوش مصنوعی قالب JSON معتبری نداشت. دوباره تلاش کن.")
+
+
+def academy_source_context() -> str:
+    return (st.session_state.get("tutor_source_text", "") or "").strip()[:14000]
+
+
+def academy_generate_flashcards() -> None:
+    subject = st.session_state.get("tutor_subject", "درس انتخابی")
+    grade = st.session_state.get("tutor_grade", "یازدهم")
+    count = int(st.session_state.get("flashcard_count", 8))
+    source = academy_source_context()
+    basis = "متن زیر را مبنا قرار بده:\n" + source if source else f"برای درس {subject} پایه {grade} کارت بساز."
+    data = academy_generate_json(
+        f"{basis}\nتعداد دقیق {count} فلش‌کارت آموزشی بساز. خروجی فقط آرایه JSON باشد؛ هر عضو دارای کلیدهای question و answer باشد. پرسش‌ها کوتاه و پاسخ‌ها دقیق و آموزنده باشند."
+    )
+    if isinstance(data, dict):
+        data = data.get("flashcards", data.get("cards", []))
+    cards = [x for x in data if isinstance(x, dict) and x.get("question") and x.get("answer")] if isinstance(data, list) else []
+    if not cards:
+        raise ValueError("فلش‌کارت قابل استفاده‌ای ساخته نشد؛ دوباره امتحان کن.")
+    st.session_state.academy_flashcards = cards
+    st.session_state.flashcard_index = 0
+    st.session_state.flashcard_revealed = False
+
+
+def render_flashcards() -> None:
+    st.markdown("### 🧠 فلش‌کارت هوشمند")
+    st.caption("از جزوهٔ بارگذاری‌شده یا موضوع درسی انتخاب‌شده، کارت پرسش و پاسخ بساز.")
+    st.selectbox("تعداد کارت‌ها", [5, 8, 10, 15], key="flashcard_count")
+    if st.button("✨ ساخت فلش‌کارت", type="primary", use_container_width=True):
+        try:
+            with st.spinner("در حال ساخت کارت‌های آموزشی..."):
+                academy_generate_flashcards()
+        except Exception as exc:
+            st.error(f"ساخت فلش‌کارت ناموفق بود: {str(exc)[:400]}")
+    cards = st.session_state.get("academy_flashcards", [])
+    if not cards:
+        st.info("هنوز کارتی ساخته نشده است. ابتدا یک درس انتخاب کن و روی ساخت فلش‌کارت بزن.")
+        return
+    idx = min(st.session_state.get("flashcard_index", 0), len(cards)-1)
+    card = cards[idx]
+    st.progress((idx + 1) / len(cards), text=f"کارت {idx+1} از {len(cards)}")
+    with st.container(border=True):
+        st.markdown("#### پرسش" if not st.session_state.get("flashcard_revealed") else "#### پاسخ")
+        st.markdown(card["answer"] if st.session_state.get("flashcard_revealed") else card["question"])
+    a, b, c = st.columns(3)
+    with a:
+        if st.button("⬅️ قبلی", use_container_width=True, disabled=idx == 0):
+            st.session_state.flashcard_index = idx - 1
+            st.session_state.flashcard_revealed = False
+            st.rerun()
+    with b:
+        if st.button("👁️ نمایش پاسخ" if not st.session_state.get("flashcard_revealed") else "🙈 نمایش پرسش", use_container_width=True):
+            st.session_state.flashcard_revealed = not st.session_state.get("flashcard_revealed", False)
+            st.rerun()
+    with c:
+        if st.button("بعدی ➡️", use_container_width=True, disabled=idx >= len(cards)-1):
+            st.session_state.flashcard_index = idx + 1
+            st.session_state.flashcard_revealed = False
+            st.rerun()
+
+
+def academy_generate_quiz() -> None:
+    subject = st.session_state.get("tutor_subject", "درس انتخابی")
+    grade = st.session_state.get("tutor_grade", "یازدهم")
+    count = int(st.session_state.get("academy_quiz_count", 5))
+    difficulty = st.session_state.get("academy_quiz_level", "معمولی")
+    source = academy_source_context()
+    basis = "فقط بر اساس متن منبع زیر سؤال طراحی کن:\n" + source if source else f"برای درس {subject} پایه {grade} سؤال طراحی کن."
+    data = academy_generate_json(
+        f"{basis}\nیک آزمون چهارگزینه‌ای دقیق با {count} سؤال و سطح {difficulty} بساز. خروجی یک شیء JSON با کلید questions باشد. هر سؤال شامل question، options (آرایه دقیقاً چهار گزینه)، answer (شماره گزینه صحیح از 0 تا 3) و explanation باشد. پاسخ صحیح باید فقط یک گزینه باشد."
+    )
+    questions = data.get("questions", []) if isinstance(data, dict) else data
+    clean = []
+    for q in questions if isinstance(questions, list) else []:
+        try:
+            options = q.get("options", [])
+            answer = int(q.get("answer"))
+            if q.get("question") and len(options) == 4 and 0 <= answer < 4:
+                clean.append({"question": str(q["question"]), "options": [str(x) for x in options], "answer": answer, "explanation": str(q.get("explanation", ""))})
+        except (AttributeError, TypeError, ValueError):
+            continue
+    if not clean:
+        raise ValueError("سؤال استانداردی تولید نشد؛ دوباره تلاش کن.")
+    st.session_state.academy_quiz = clean
+    st.session_state.academy_quiz_answers = {}
+    st.session_state.academy_quiz_result = None
+
+
+def render_academy_quiz() -> None:
+    st.markdown("### 📝 آزمون‌ساز هوشمند")
+    st.caption("یک آزمون مستقل بساز، گزینه‌ها را انتخاب کن و در پایان نمره و توضیح پاسخ‌ها را ببین.")
+    c1, c2 = st.columns(2)
+    with c1:
+        st.selectbox("تعداد سؤال", [5, 10, 15], key="academy_quiz_count")
+    with c2:
+        st.selectbox("سطح دشواری", ["آسان", "معمولی", "پیشرفته"], key="academy_quiz_level")
+    if st.button("🎯 ساخت آزمون جدید", type="primary", use_container_width=True):
+        try:
+            with st.spinner("در حال طراحی آزمون..."):
+                academy_generate_quiz()
+        except Exception as exc:
+            st.error(f"ساخت آزمون ناموفق بود: {str(exc)[:400]}")
+    questions = st.session_state.get("academy_quiz", [])
+    if not questions:
+        st.info("برای شروع، روی «ساخت آزمون جدید» بزن.")
+        return
+    result = st.session_state.get("academy_quiz_result")
+    if result is None:
+        st.markdown(f"**تعداد سؤال‌ها: {len(questions)}**")
+        for i, q in enumerate(questions):
+            st.markdown(f"**{i+1}. {q['question']}**")
+            choice = st.radio("گزینهٔ خود را انتخاب کن:", q["options"], key=f"academy_quiz_answer_{i}", index=None, label_visibility="collapsed")
+            st.session_state.academy_quiz_answers[i] = choice
+            st.divider()
+        if st.button("✅ تصحیح آزمون و مشاهده نتیجه", type="primary", use_container_width=True):
+            score = 0
+            details = []
+            for i, q in enumerate(questions):
+                chosen = st.session_state.academy_quiz_answers.get(i)
+                correct = q["options"][q["answer"]]
+                ok = chosen == correct
+                score += int(ok)
+                details.append({"question": q["question"], "chosen": chosen or "بدون پاسخ", "correct": correct, "ok": ok, "explanation": q["explanation"]})
+            percent = round(score / len(questions) * 100)
+            st.session_state.academy_quiz_result = {"score": score, "total": len(questions), "percent": percent, "details": details, "date": datetime.now().strftime("%Y-%m-%d %H:%M")}
+            st.session_state.academy_progress.append({"date": st.session_state.academy_quiz_result["date"], "subject": st.session_state.get("tutor_subject", "درس انتخابی"), "score": score, "total": len(questions), "percent": percent})
+            st.rerun()
+    else:
+        st.metric("نتیجه آزمون", f"{result['score']} از {result['total']}", f"{result['percent']}٪")
+        for i, d in enumerate(result["details"], 1):
+            st.markdown(f"**{i}. {d['question']}**")
+            st.write(f"پاسخ شما: {d['chosen']}")
+            st.write(f"پاسخ درست: {d['correct']}")
+            st.success("درست پاسخ دادی." if d["ok"] else "این پاسخ درست نبود.")
+            if d["explanation"]:
+                st.caption("توضیح: " + d["explanation"])
+            st.divider()
+        if st.button("🔄 آزمون تازه", use_container_width=True):
+            st.session_state.academy_quiz = []
+            st.session_state.academy_quiz_result = None
+            st.session_state.academy_quiz_answers = {}
+            st.rerun()
+
+
+def render_academy_report() -> None:
+    st.markdown("### 📊 کارنامهٔ یادگیری")
+    records = st.session_state.get("academy_progress", [])
+    if not records:
+        st.info("هنوز نتیجه‌ای ثبت نشده است. پس از شرکت در آزمون‌های آکادمی، کارنامه‌ات اینجا نمایش داده می‌شود.")
+        return
+    total_tests = len(records)
+    avg = round(sum(x["percent"] for x in records) / total_tests)
+    best = max(x["percent"] for x in records)
+    a, b, c = st.columns(3)
+    a.metric("تعداد آزمون‌ها", total_tests)
+    b.metric("میانگین نمره", f"{avg}٪")
+    c.metric("بهترین نتیجه", f"{best}٪")
+    st.markdown("#### نتایج اخیر")
+    for item in reversed(records[-10:]):
+        st.markdown(f"**{item['subject']}** · {item['date']}  ")
+        st.progress(item["percent"] / 100, text=f"{item['score']} از {item['total']} — {item['percent']}٪")
+    st.caption("این کارنامه فعلاً در نشست فعلی مرورگر نگهداری می‌شود؛ با پایان نشست یا پاک‌شدن داده‌های مرورگر ممکن است از بین برود. ذخیره دائمی در حساب کاربری در مرحله اتصال پایگاه داده انجام می‌شود.")
+
+
 def render_academy_page() -> None:
     st.markdown(
         """<div class="hero"><h1>🎓 آکادمی ور دست</h1>
         <p>یادگیری هوشمند؛ از آموزش تا تسلط</p>
-        <span class="small-muted">آموزش، تمرین و ارزیابی در یک محیط هوشمند</span></div>""",
+        <span class="small-muted">آموزش، تمرین، مرور و ارزیابی در یک محیط هوشمند</span></div>""",
         unsafe_allow_html=True,
     )
-    if "tutor_messages" not in st.session_state:
-        st.session_state.tutor_messages = []
-    if "tutor_source_text" not in st.session_state:
-        st.session_state.tutor_source_text = ""
-    if "tutor_grade" not in st.session_state:
-        st.session_state.tutor_grade = "یازدهم"
-    if "tutor_field" not in st.session_state:
-        st.session_state.tutor_field = "انسانی"
-    if "tutor_subject" not in st.session_state:
-        st.session_state.tutor_subject = "جامعه‌شناسی"
-    if "tutor_level" not in st.session_state:
-        st.session_state.tutor_level = "معمولی"
+    defaults = {
+        "tutor_messages": [], "tutor_source_text": "", "tutor_grade": "یازدهم",
+        "tutor_field": "انسانی", "tutor_subject": "جامعه‌شناسی", "tutor_level": "معمولی",
+        "academy_flashcards": [], "flashcard_index": 0, "flashcard_revealed": False,
+        "flashcard_count": 8, "academy_quiz": [], "academy_quiz_answers": {},
+        "academy_quiz_result": None, "academy_quiz_count": 5,
+        "academy_quiz_level": "معمولی", "academy_progress": [],
+    }
+    for key, value in defaults.items():
+        if key not in st.session_state:
+            st.session_state[key] = value.copy() if isinstance(value, (list, dict)) else value
 
-    tab1, tab2 = st.tabs(["👨‍🏫 معلم خصوصی", "🧩 ابزارهای بعدی آکادمی"])
+    tab1, tab2, tab3, tab4 = st.tabs(["👨‍🏫 معلم خصوصی", "🧠 فلش‌کارت", "📝 آزمون‌ساز", "📊 کارنامه"])
     with tab1:
         render_tutor_workspace()
     with tab2:
-        st.info("فلش‌کارت هوشمند، آزمون‌ساز مستقل و کارنامه پیشرفت در مرحله توسعه بعدی قرار دارند.")
-        st.markdown("- فلش‌کارت از متن جزوه\n- آزمون‌ساز با سطح دشواری قابل انتخاب\n- کارنامه و تحلیل نقاط قوت و ضعف")
+        render_flashcards()
+    with tab3:
+        render_academy_quiz()
+    with tab4:
+        render_academy_report()
 
     st.markdown("---")
     st.markdown(f"<div class='small-muted' style='text-align:center'>⚡ {APP_NAME} · ساخته‌شده توسط {CREATOR}</div>", unsafe_allow_html=True)
