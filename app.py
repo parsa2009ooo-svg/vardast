@@ -1026,7 +1026,8 @@ def expand_presentation_material(source_text: str, request: str) -> str:
 
 
 def create_presentation_outline(source_text: str, title: str, audience: str,
-                                 slide_count: int, style: str) -> dict[str, Any]:
+                                 slide_count: int, style: str,
+                                 custom_instructions: str = "") -> dict[str, Any]:
     if groq is None:
         raise RuntimeError("متغیر GROQ_API_KEY در تنظیمات Render تنظیم نشده است.")
     instruction = f"""یک ارائه فارسی حرفه‌ای، دقیق، منسجم و قابل تدریس بساز. فقط JSON معتبر برگردان.
@@ -1044,6 +1045,7 @@ def create_presentation_outline(source_text: str, title: str, audience: str,
 عنوان: {title or 'ارائه'}
 مخاطب: {audience}
 قالب بصری: {style}
+خواسته‌های ویژه کاربر: {custom_instructions or 'ندارد'}
 متن مرجع (اولویت‌دار):\n{source_text[:26000]}"""
     result = groq.chat.completions.create(
         model=GROQ_MODEL,
@@ -1153,6 +1155,11 @@ def build_pptx(data: dict[str, Any], theme: str, author: str,
             except Exception:
                 pass
         add_text(slide, f"{index:02d}", .6, 6.85, 1.0, .3, 10, accent, True, PP_ALIGN.LEFT)
+        # Put presenter notes inside PowerPoint itself, not only in a separate TXT.
+        try:
+            slide.notes_slide.notes_text_frame.text = str(item.get("speaker_notes", ""))
+        except Exception:
+            pass
 
     if data.get("sources"):
         slide = prs.slides.add_slide(prs.slide_layouts[6])
@@ -1330,141 +1337,181 @@ def build_pdf(data: dict[str, Any], author: str) -> bytes:
 
 def render_presentation_studio() -> None:
     with st.expander("📽️ استودیوی هوشمند ارائه | پاورپوینت و PDF", expanded=False):
-        st.markdown("متن یا PDF بده؛ ور دست محتوای اسلایدها و یادداشت ارائه‌دهنده را می‌سازد.")
-        uploaded = st.file_uploader("متن یا PDF منبع", type=["pdf", "txt", "md"], key="presentation_source")
+        st.markdown(
+            "متن مشخص خودت را وارد کن؛ ور دست آن را به یک ارائه منظم تبدیل می‌کند. "
+            "محتوا و یادداشت سخنران قبل از خروجی قابل ویرایش‌اند."
+        )
+        source_tab, settings_tab = st.tabs(["📚 متن و محتوا", "🎨 تنظیمات ارائه"])
         source = ""
-        if uploaded:
-            try:
-                source = extract_pdf_text(uploaded) if uploaded.name.lower().endswith(".pdf") else extract_text_file(uploaded)
-                st.caption(f"متن استخراج‌شده: {len(source):,} نویسه")
-            except Exception as exc:
-                st.error(f"خواندن فایل ناموفق بود: {exc}")
-        manual = st.text_area(
-            "یا متن موردنظر برای ارائه را وارد کن",
-            key="presentation_text", height=180,
-            placeholder="متن درس، تحقیق، مقاله یا موضوع ارائه را اینجا وارد کن..."
-        )
-        if manual.strip():
-            source = manual.strip()
-
-        st.markdown("#### 🧠 تکمیل مطلب با دانش ور دست")
-        st.caption("توضیح، مثال و اطلاعات تکمیلی را جدا از متن اصلی تولید می‌کنیم تا با منبع اشتباه نشود.")
-        enrichment_request = st.text_area(
-            "چه چیزی به مطلب اضافه شود؟", key="presentation_enrichment_request", height=85,
-            placeholder="مثلاً مفاهیم دشوار را ساده توضیح بده، دو مثال آموزشی اضافه کن و کاربردهای موضوع را شرح بده..."
-        )
-        if st.button("✨ تولید بخش تکمیلی با دانش ور دست", key="presentation_enrich_button", use_container_width=True):
-            if len(source.strip()) < 30:
-                st.warning("ابتدا متن منبع را وارد یا بارگذاری کن.")
-            elif not enrichment_request.strip():
-                st.warning("درخواست تکمیل مطلب را بنویس.")
-            else:
+        with source_tab:
+            uploaded = st.file_uploader(
+                "بارگذاری منبع (PDF، TXT یا Markdown)",
+                type=["pdf", "txt", "md"], key="presentation_source"
+            )
+            if uploaded:
                 try:
-                    with st.spinner("ور دست در حال آماده‌سازی اطلاعات تکمیلی است..."):
-                        st.session_state.presentation_extra_knowledge = expand_presentation_material(source, enrichment_request)
-                    st.success("بخش تکمیلی آماده شد؛ قبل از افزودن به ارائه آن را بررسی و ویرایش کن.")
+                    source = (extract_pdf_text(uploaded) if uploaded.name.lower().endswith(".pdf")
+                              else extract_text_file(uploaded))
+                    st.caption(f"متن استخراج‌شده از فایل: {len(source):,} نویسه")
                 except Exception as exc:
-                    show_error("تکمیل مطلب انجام نشد", exc)
-        extra_knowledge = st.text_area(
-            "متن تکمیلی (قابل ویرایش)", key="presentation_extra_knowledge", height=140,
-            placeholder="اطلاعات تکمیلی اینجا قرار می‌گیرد؛ می‌توانی اصلاحش کنی یا پاکش کنی."
-        )
+                    st.error(f"خواندن فایل ناموفق بود: {exc}")
+            manual = st.text_area(
+                "متن دقیق موردنظر برای ارائه",
+                key="presentation_text", height=220,
+                placeholder="فقط متن یا بخشی را وارد کن که می‌خواهی به پاورپوینت تبدیل شود..."
+            )
+            if manual.strip():
+                source = manual.strip()
+            if source.strip():
+                with st.expander("پیش‌نمایش متن منبع"):
+                    st.text(source[:12000] + ("\n... ادامه متن" if len(source) > 12000 else ""))
+
+            st.markdown("#### 🧠 افزودن دانش تکمیلی (اختیاری)")
+            st.caption("این بخش جدا از منبع اصلی تولید می‌شود و فقط پس از بررسی تو به ارائه اضافه خواهد شد.")
+            enrichment_request = st.text_area(
+                "چه چیزی اضافه شود؟", key="presentation_enrichment_request", height=75,
+                placeholder="مثلاً دو مثال ساده و یک توضیح تکمیلی درباره مفاهیم دشوار اضافه کن..."
+            )
+            if st.button("✨ تولید مطلب تکمیلی", key="presentation_enrich_button", use_container_width=True):
+                if len(source.strip()) < 30:
+                    st.warning("ابتدا متن منبع را وارد یا بارگذاری کن.")
+                elif not enrichment_request.strip():
+                    st.warning("درخواست تکمیل مطلب را بنویس.")
+                else:
+                    try:
+                        with st.spinner("در حال آماده‌سازی مطلب تکمیلی..."):
+                            st.session_state.presentation_extra_knowledge = expand_presentation_material(source, enrichment_request)
+                        st.success("مطلب تکمیلی آماده شد؛ می‌توانی آن را ویرایش کنی.")
+                    except Exception as exc:
+                        show_error("تولید مطلب تکمیلی ناموفق بود", exc)
+            extra_knowledge = st.text_area(
+                "مطلب تکمیلی قابل ویرایش", key="presentation_extra_knowledge", height=120,
+                placeholder="متن تکمیلی اینجا قرار می‌گیرد..."
+            )
+
+        with settings_tab:
+            c1, c2 = st.columns(2)
+            with c1:
+                title = st.text_input("عنوان ارائه", key="presentation_title", placeholder="مثلاً جامعه‌شناسی؛ فرهنگ جهانی")
+                audience = st.selectbox(
+                    "مخاطب", ["دانش‌آموزان", "دانشجویان", "جلسه کاری", "عموم مخاطبان"],
+                    key="presentation_audience"
+                )
+                author = st.text_input("نام ارائه‌دهنده", key="presentation_author")
+            with c2:
+                slide_count = st.slider("تعداد اسلایدهای محتوایی", 4, 16, 8, key="presentation_slide_count")
+                theme = st.selectbox(
+                    "قالب طراحی", ["سرمه‌ای رسمی", "سبز آموزشی", "بنفش مدرن", "روشن مینیمال"],
+                    key="presentation_theme"
+                )
+                image_style = st.selectbox(
+                    "سبک تصاویر", ["واقع‌گرایانه", "سه‌بعدی", "تصویرسازی", "مینیمال", "آبرنگ", "سینمایی"],
+                    key="presentation_image_style"
+                )
+            custom_instructions = st.text_area(
+                "دستور اختصاصی برای ساخت ارائه (اختیاری)", key="presentation_custom_instructions", height=90,
+                placeholder="مثلاً متن اسلایدها کوتاه باشد، مثال‌های آموزشی داشته باشد و برای ارائه ۱۰ دقیقه‌ای مناسب باشد..."
+            )
+            add_images = st.checkbox(
+                "فعال‌کردن امکان افزودن تصویر به اسلایدها", value=True,
+                key="presentation_generate_images"
+            )
+            st.caption("تصویرسازی از سرویس عمومی رایگان استفاده می‌کند؛ ممکن است محدودیت سرعت یا دسترسی داشته باشد.")
+
         source_for_presentation = source.strip()
         if extra_knowledge.strip():
-            source_for_presentation += "\n\n---\nبخش تکمیلی تولیدشده با دانش ور دست (جدا از متن منبع):\n" + extra_knowledge.strip()
+            source_for_presentation += "\n\n---\nبخش تکمیلی جدا از منبع اصلی:\n" + extra_knowledge.strip()
 
-        c1, c2, c3 = st.columns(3)
-        with c1:
-            title = st.text_input("عنوان ارائه", key="presentation_title", placeholder="مثلاً جامعه‌شناسی درس ششم")
-            audience = st.selectbox(
-                "مخاطب", ["دانش‌آموزان", "دانشجویان", "جلسه کاری", "عموم مخاطبان"],
-                key="presentation_audience"
-            )
-        with c2:
-            slide_count = st.slider("تعداد اسلایدهای محتوایی", 4, 16, 8, key="presentation_slide_count")
-            theme = st.selectbox(
-                "قالب طراحی", ["سرمه‌ای رسمی", "سبز آموزشی", "بنفش مدرن", "روشن مینیمال"],
-                key="presentation_theme"
-            )
-        with c3:
-            author = st.text_input("نام ارائه‌دهنده", key="presentation_author", value="")
-            add_images = st.checkbox(
-                "تولید تصویر حرفه‌ای برای اسلایدها",
-                value=False, key="presentation_generate_images"
-            )
-            st.caption("تصویرسازی با سرویس عمومی رایگان انجام می‌شود؛ بدون کلید API و بدون پرداخت، با محدودیت احتمالی سرعت و دسترسی سرویس.")
-
-        if st.button("✨ ساخت محتوای ارائه", key="build_presentation", use_container_width=True):
+        if st.button("🚀 ساخت ارائه حرفه‌ای", key="build_presentation", use_container_width=True):
             if len(source_for_presentation.strip()) < 80:
                 st.warning("برای ساخت ارائه دقیق، متن منبع را وارد کن (حداقل ۸۰ نویسه).")
             else:
                 try:
-                    with st.spinner("در حال تحلیل منبع و طراحی ساختار ارائه..."):
-                        data = create_presentation_outline(source_for_presentation, title, audience, slide_count, theme)
+                    with st.spinner("ور دست در حال تحلیل متن و طراحی اسلایدهاست..."):
+                        data = create_presentation_outline(
+                            source_for_presentation, title, audience, slide_count, theme,
+                            custom_instructions=custom_instructions,
+                        )
                     st.session_state.presentation_data = data
                     st.session_state.presentation_images = {}
-                    st.success(f"{len(data['slides'])} اسلاید آماده شد. می‌توانی محتوا را بررسی کنی.")
+                    st.success(f"{len(data['slides'])} اسلاید ساخته شد؛ حالا می‌توانی همه را ویرایش کنی.")
                 except Exception as exc:
                     show_error("ساخت ارائه ناموفق بود", exc)
 
         data = st.session_state.get("presentation_data")
         if data:
-            st.markdown(f"### {data.get('title', 'پیش‌نمایش ارائه')}")
+            st.markdown("---")
+            st.markdown(f"### 🧾 ویرایش ارائه: {data.get('title', 'ارائه ور دست')}")
+            edited_title = st.text_input("عنوان اصلی فایل", value=data.get("title", ""), key="pres_main_title")
+            edited_subtitle = st.text_input("زیرعنوان", value=data.get("subtitle", ""), key="pres_main_subtitle")
             revised = []
             for i, slide in enumerate(data.get("slides", []), start=1):
                 with st.expander(f"اسلاید {i}: {slide.get('title', '')}", expanded=(i == 1)):
-                    st.write("**عنوان اسلاید**")
-                    new_title = st.text_input("عنوان", value=slide.get("title", ""), key=f"pres_title_{i}")
+                    new_title = st.text_input("عنوان اسلاید", value=slide.get("title", ""), key=f"pres_title_{i}")
                     new_bullets = st.text_area(
-                        "نکات روی اسلاید (هر نکته در یک خط)",
-                        value="\n".join(slide.get("bullets", [])),
-                        key=f"pres_bullets_{i}", height=110
+                        "متن روی اسلاید (هر نکته در یک خط)",
+                        value="\n".join(slide.get("bullets", [])), key=f"pres_bullets_{i}", height=110
                     )
                     notes = st.text_area(
-                        "یادداشت ارائه‌دهنده", value=slide.get("speaker_notes", ""),
-                        key=f"pres_notes_{i}", height=100
+                        "متن مخصوص صحبت ارائه‌دهنده", value=slide.get("speaker_notes", ""),
+                        key=f"pres_notes_{i}", height=115
+                    )
+                    image_prompt = st.text_area(
+                        "توضیح تصویر پیشنهادی برای این اسلاید", value=slide.get("image_prompt", ""),
+                        key=f"pres_image_prompt_{i}", height=65
                     )
                     revised.append({
-                        **slide,
-                        "title": new_title,
+                        **slide, "title": new_title,
                         "bullets": [x.strip(" •-") for x in new_bullets.splitlines() if x.strip()],
-                        "speaker_notes": notes,
+                        "speaker_notes": notes, "image_prompt": image_prompt,
                     })
-
-            data = {**data, "slides": revised}
+            data = {**data, "title": edited_title, "subtitle": edited_subtitle, "slides": revised}
             st.session_state.presentation_data = data
 
-            if add_images and st.button("🖼️ ساخت تصاویر اسلایدها", key="presentation_generate_images_button"):
-                for i, slide in enumerate(data["slides"], start=1):
-                    if slide.get("image_prompt"):
-                        try:
-                            with st.spinner(f"ساخت تصویر اسلاید {i}..."):
-                                st.session_state.presentation_images[i] = generate_image(
-                                    slide["image_prompt"], "واقع‌گرایانه", "افقی",
-                                )
-                        except Exception as exc:
-                            st.warning(f"تصویر اسلاید {i} ساخته نشد: {exc}")
+            if add_images:
+                options = [f"اسلاید {i}: {item.get('title', '')}" for i, item in enumerate(data["slides"], start=1)]
+                selected_labels = st.multiselect(
+                    "تصویر برای کدام اسلایدها ساخته شود؟ (برای کنترل زمان و مصرف، انتخابی است)",
+                    options, default=[], key="presentation_image_selection"
+                )
+                selected_numbers = [options.index(x) + 1 for x in selected_labels]
+                if st.button("🖼️ ساخت تصاویر اسلایدهای انتخاب‌شده", key="presentation_generate_images_button", use_container_width=True):
+                    if not selected_numbers:
+                        st.warning("حداقل یک اسلاید را برای تصویرسازی انتخاب کن.")
+                    else:
+                        for number in selected_numbers:
+                            prompt = data["slides"][number - 1].get("image_prompt", "")
+                            if not prompt.strip():
+                                st.warning(f"برای اسلاید {number} توضیح تصویر ثبت نشده است.")
+                                continue
+                            try:
+                                with st.spinner(f"در حال ساخت تصویر اسلاید {number}..."):
+                                    st.session_state.presentation_images[number] = generate_image(
+                                        prompt, image_style, "افقی",
+                                    )
+                            except Exception as exc:
+                                st.warning(f"تصویر اسلاید {number} ساخته نشد: {exc}")
+                for number, image_data in st.session_state.get("presentation_images", {}).items():
+                    if 1 <= number <= len(data["slides"]):
+                        st.image(image_data, caption=f"تصویر اسلاید {number}", use_container_width=True)
 
             col_a, col_b, col_c = st.columns(3)
             with col_a:
                 try:
-                    pptx_data = build_pptx(
-                        data, theme, author,
-                        st.session_state.get("presentation_images", {})
-                    )
+                    pptx_data = build_pptx(data, theme, author, st.session_state.get("presentation_images", {}))
                     st.download_button(
-                        "⬇️ دانلود PowerPoint", pptx_data,
+                        "⬇️ دانلود PowerPoint قابل ویرایش", pptx_data,
                         safe_filename(data.get("title", "vardast_presentation"), "pptx"),
                         "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-                        use_container_width=True
+                        use_container_width=True,
                     )
                 except Exception as exc:
                     show_error("ساخت PowerPoint ناموفق بود", exc)
             with col_b:
                 st.download_button(
-                    "🗒️ یادداشت ارائه‌دهنده", build_speaker_notes(data),
+                    "🗒️ دانلود متن ارائه‌دهنده", build_speaker_notes(data),
                     safe_filename(data.get("title", "speaker_notes"), "txt"),
-                    "text/plain", use_container_width=True
+                    "text/plain", use_container_width=True,
                 )
             with col_c:
                 try:
@@ -1472,7 +1519,7 @@ def render_presentation_studio() -> None:
                     st.download_button(
                         "📄 دانلود PDF", pdf_data,
                         safe_filename(data.get("title", "vardast_presentation"), "pdf"),
-                        "application/pdf", use_container_width=True
+                        "application/pdf", use_container_width=True,
                     )
                 except Exception as exc:
                     st.info(f"خروجی PDF فعلاً آماده نیست: {exc}")
