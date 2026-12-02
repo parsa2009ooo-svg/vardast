@@ -567,12 +567,55 @@ def transcribe_audio(audio_file: Any) -> str:
     return str(result).strip()
 
 
-def make_tts(text: str, language_choice: str) -> io.BytesIO:
+def make_tts(text: str, language_choice: str, slow: bool = False) -> io.BytesIO:
     lang = "en" if language_choice == "English" else "fa"
     output = io.BytesIO()
-    gTTS(text=text[:4500], lang=lang).write_to_fp(output)
+    gTTS(text=text[:4500], lang=lang, slow=slow).write_to_fp(output)
     output.seek(0)
     return output
+
+
+def audio_ai_transform(action: str, transcript: str) -> str:
+    """Clean, summarize, or extract useful notes from a user-provided transcript."""
+    if groq is None:
+        raise RuntimeError("متغیر GROQ_API_KEY تنظیم نشده است.")
+    instructions = {
+        "پاک‌سازی متن": "متن پیاده‌سازی‌شده را با حفظ کامل معنا، مرتب و خوانا کن. فقط خطاهای واضح گفتاری و نشانه‌گذاری را اصلاح کن؛ چیزی اختراع نکن.",
+        "خلاصه هوشمند": "خلاصه‌ای دقیق و منظم از محتوای صوت تهیه کن. نکته‌های اصلی و نتیجه‌ها را نگه دار و اطلاعاتی اضافه نکن.",
+        "استخراج نکته‌ها": "نکته‌های مهم، تصمیم‌ها، نام‌ها، تاریخ‌ها و کارهای قابل پیگیری را فقط در صورت وجود در متن استخراج کن.",
+        "تبدیل به جزوه": "محتوا را به یک جزوه آموزشی مرتب با عنوان، بخش‌بندی و نکته‌های کلیدی تبدیل کن. از متن فراتر نرو.",
+    }
+    result = groq.chat.completions.create(
+        model=GROQ_MODEL,
+        messages=[
+            {"role": "system", "content": instructions[action] + " زبان خروجی را مطابق زبان متن نگه دار."},
+            {"role": "user", "content": transcript[:18000]},
+        ],
+        temperature=0.25,
+        max_tokens=min(int(st.session_state.max_tokens), 2200),
+    )
+    return (result.choices[0].message.content or "").strip()
+
+
+def create_narration_script(topic: str, style: str, duration: str) -> str:
+    if groq is None:
+        raise RuntimeError("متغیر GROQ_API_KEY تنظیم نشده است.")
+    prompt = (
+        f"برای موضوع زیر یک متن گویندگی فارسی بنویس. سبک: {style}. "
+        f"مدت تقریبی: {duration}. متن روان، طبیعی و مناسب بلندخوانی باشد؛ "
+        "جمله‌ها خیلی طولانی نباشند و از تیترهای غیرقابل‌خواندن با صدا استفاده نکن. "
+        "واقعیت ساختگی یا آمار بی‌منبع اضافه نکن.\n\nموضوع: " + topic[:3000]
+    )
+    result = groq.chat.completions.create(
+        model=GROQ_MODEL,
+        messages=[
+            {"role": "system", "content": "تو نویسنده متن‌های گویندگی و روایت صوتی هستی."},
+            {"role": "user", "content": prompt},
+        ],
+        temperature=0.65,
+        max_tokens=1800,
+    )
+    return (result.choices[0].message.content or "").strip()
 
 
 # ============================================================
@@ -859,7 +902,7 @@ def render_sidebar() -> None:
         st.markdown("### 🧭 بخش‌های ور دست")
         st.radio(
             "انتخاب بخش",
-            ["گفتگو", "🎓 آکادمی ور دست", "📚 کتابخانه دانش"],
+            ["گفتگو", "🎙️ استودیوی صوت هوشمند", "🎓 آکادمی ور دست", "📚 کتابخانه دانش"],
             key="app_section",
             label_visibility="collapsed",
         )
@@ -1059,6 +1102,136 @@ def render_voice_panel() -> None:
             if st.button("ثبت متن آماده برای ارسال"):
                 st.session_state.pending_prompt = edited
                 st.info("متن را در کادر پیام وارد یا کپی کن.")
+
+
+def render_audio_studio() -> None:
+    st.title("🎙️ استودیوی صوت هوشمند")
+    st.caption("تبدیل گفتار به متن، پردازش هوشمند فایل صوتی و تبدیل متن به گفتار؛ با ابزارهای فعلی ورد دست.")
+
+    tab_transcribe, tab_process, tab_speak, tab_script = st.tabs([
+        "🎧 گفتار به متن", "🧠 پردازش هوشمند", "🔊 متن به گفتار", "✍️ متن گویندگی"
+    ])
+
+    with tab_transcribe:
+        st.subheader("تبدیل فایل صوتی یا صدای ضبط‌شده به متن")
+        source_mode = st.radio("روش دریافت صدا", ["بارگذاری فایل صوتی", "ضبط با میکروفون"], horizontal=True, key="audio_source_mode")
+        audio_file = None
+        if source_mode == "بارگذاری فایل صوتی":
+            audio_file = st.file_uploader(
+                "فایل صوتی را انتخاب کن", type=["mp3", "wav", "m4a", "ogg", "webm", "mp4", "mpeg", "mpga"],
+                key="audio_studio_upload"
+            )
+        else:
+            audio_file = st.audio_input("برای ضبط، دکمه میکروفون را بزن", key="audio_studio_record")
+        if audio_file:
+            st.audio(audio_file)
+            if st.button("✨ پیاده‌سازی صوت", type="primary", use_container_width=True, key="audio_studio_transcribe"):
+                try:
+                    with st.spinner("در حال شنیدن و تبدیل گفتار به متن..."):
+                        transcript = transcribe_audio(audio_file)
+                    st.session_state.audio_transcript = transcript
+                    st.session_state.audio_transcript_editor = transcript
+                    st.success("متن صوت با موفقیت استخراج شد.")
+                except Exception as exc:
+                    show_error("تبدیل صوت ناموفق بود", exc)
+        transcript_value = st.text_area(
+            "متن استخراج‌شده (قابل ویرایش)",
+            value=st.session_state.get("audio_transcript", ""),
+            height=220,
+            key="audio_transcript_editor",
+            placeholder="متن تبدیل‌شده از صدا اینجا نمایش داده می‌شود...",
+        )
+        if transcript_value.strip():
+            st.download_button(
+                "⬇️ دریافت متن", transcript_value,
+                file_name="vardast_transcript.txt", mime="text/plain", use_container_width=True
+            )
+            if st.button("فرستادن متن به گفتگوی ور دست", use_container_width=True, key="audio_send_to_chat"):
+                st.session_state.pending_prompt = transcript_value
+                st.success("متن آماده شد؛ به بخش گفتگو برگرد و آن را در کادر پیام وارد کن.")
+
+    with tab_process:
+        st.subheader("تبدیل متن صوت به محتوای کاربردی")
+        process_source = st.text_area(
+            "متن پیاده‌سازی‌شده یا متن دلخواه", height=200,
+            value=st.session_state.get("audio_transcript", ""), key="audio_process_source",
+            placeholder="ابتدا در زبانه گفتار به متن، صدا را تبدیل کن یا متن را اینجا قرار بده..."
+        )
+        action = st.selectbox("نوع پردازش", ["پاک‌سازی متن", "خلاصه هوشمند", "استخراج نکته‌ها", "تبدیل به جزوه"], key="audio_process_action")
+        if st.button("🧠 پردازش متن صوت", type="primary", use_container_width=True, key="audio_process_run"):
+            if not process_source.strip():
+                st.warning("ابتدا متن صوت را وارد کن.")
+            else:
+                try:
+                    with st.spinner("در حال تحلیل محتوای صوت..."):
+                        st.session_state.audio_processed = audio_ai_transform(action, process_source)
+                    st.success("پردازش انجام شد.")
+                except Exception as exc:
+                    show_error("پردازش صوت ناموفق بود", exc)
+        if st.session_state.get("audio_processed"):
+            st.markdown(st.session_state.audio_processed)
+            st.download_button(
+                "⬇️ دریافت خروجی پردازش", st.session_state.audio_processed,
+                file_name="vardast_audio_notes.txt", mime="text/plain", use_container_width=True
+            )
+
+    with tab_speak:
+        st.subheader("تبدیل هر متن به فایل صوتی MP3")
+        speak_text = st.text_area("متنی که باید خوانده شود", height=180, key="audio_tts_text", placeholder="متن فارسی یا انگلیسی را وارد کن...")
+        c1, c2 = st.columns(2)
+        with c1:
+            speak_language = st.selectbox("زبان صدا", ["فارسی", "English"], key="audio_tts_language")
+        with c2:
+            speak_speed = st.selectbox("سرعت خواندن", ["طبیعی", "آهسته"], key="audio_tts_speed")
+        if st.button("🔊 ساخت فایل صوتی", type="primary", use_container_width=True, key="audio_tts_generate"):
+            if not speak_text.strip():
+                st.warning("متن را وارد کن.")
+            else:
+                try:
+                    with st.spinner("در حال ساخت فایل صوتی..."):
+                        audio_bytes = make_tts(speak_text, "English" if speak_language == "English" else "فارسی", slow=(speak_speed == "آهسته"))
+                    st.session_state.audio_tts_result = audio_bytes.getvalue()
+                    st.success("فایل صوتی آماده شد.")
+                except Exception as exc:
+                    show_error("ساخت صوت ناموفق بود", exc)
+        if st.session_state.get("audio_tts_result"):
+            st.audio(st.session_state.audio_tts_result, format="audio/mp3")
+            st.download_button(
+                "⬇️ دانلود فایل MP3", st.session_state.audio_tts_result,
+                file_name="vardast_voice.mp3", mime="audio/mpeg", use_container_width=True
+            )
+
+    with tab_script:
+        st.subheader("ساخت متن گویندگی با هوش مصنوعی")
+        topic = st.text_area("موضوع یا محتوای موردنظر", height=110, key="audio_script_topic", placeholder="مثلاً معرفی یک موضوع درسی برای ارائه...")
+        c1, c2 = st.columns(2)
+        with c1:
+            style = st.selectbox("سبک اجرا", ["آموزشی و روشن", "داستانی و جذاب", "رسمی و حرفه‌ای", "صمیمی و خودمانی"], key="audio_script_style")
+        with c2:
+            duration = st.selectbox("مدت تقریبی", ["حدود ۱ دقیقه", "حدود ۳ دقیقه", "حدود ۵ دقیقه"], key="audio_script_duration")
+        if st.button("✍️ نوشتن متن گویندگی", type="primary", use_container_width=True, key="audio_script_generate"):
+            if not topic.strip():
+                st.warning("موضوع را وارد کن.")
+            else:
+                try:
+                    with st.spinner("در حال آماده‌سازی متن گویندگی..."):
+                        st.session_state.audio_script_result = create_narration_script(topic, style, duration)
+                    st.session_state.audio_script_editor = st.session_state.audio_script_result
+                    st.success("متن گویندگی آماده شد.")
+                except Exception as exc:
+                    show_error("ساخت متن ناموفق بود", exc)
+        if st.session_state.get("audio_script_result"):
+            script_text = st.text_area("متن گویندگی (قابل ویرایش)", value=st.session_state.audio_script_result, height=220, key="audio_script_editor")
+            if st.button("🔊 تبدیل متن گویندگی به صدا", use_container_width=True, key="audio_script_to_speech"):
+                try:
+                    with st.spinner("در حال ساخت فایل صوتی..."):
+                        audio_bytes = make_tts(script_text, "فارسی")
+                    st.session_state.audio_script_audio = audio_bytes.getvalue()
+                except Exception as exc:
+                    show_error("تبدیل متن به صدا ناموفق بود", exc)
+            if st.session_state.get("audio_script_audio"):
+                st.audio(st.session_state.audio_script_audio, format="audio/mp3")
+                st.download_button("⬇️ دانلود روایت صوتی", st.session_state.audio_script_audio, file_name="vardast_narration.mp3", mime="audio/mpeg", use_container_width=True)
 
 
 def render_image_studio() -> None:
@@ -2184,6 +2357,9 @@ def main() -> None:
     )
 
     # نمایش آکادمی مستقل از گفتگو است؛ وضعیت گفتگوی فعلی حفظ می‌شود.
+    if st.session_state.app_section == "🎙️ استودیوی صوت هوشمند":
+        render_audio_studio()
+        return
     if st.session_state.app_section == "🎓 آکادمی ور دست":
         render_academy_page()
         return
