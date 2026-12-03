@@ -903,7 +903,7 @@ def render_sidebar() -> None:
         st.markdown("### 🧭 بخش‌های ور دست")
         st.radio(
             "انتخاب بخش",
-            ["گفتگو", "🎙️ استودیوی صوت هوشمند", "🎓 آکادمی ور دست", "📚 کتابخانه دانش", "🧰 ابزارهای پیشرفته"],
+            ["گفتگو", "🎙️ استودیوی صوت هوشمند", "🎓 آکادمی ور دست", "📚 کتابخانه دانش", "🧰 ابزارهای پیشرفته", "🧩 دستیارهای کاربردی"],
             key="app_section",
             label_visibility="collapsed",
         )
@@ -2434,7 +2434,7 @@ def web_search_basic(query: str, limit: int = 6) -> list[dict[str, str]]:
 def render_advanced_toolbox() -> None:
     st.markdown(
         """<div class="hero"><h1>🧰 مرکز ابزارهای هوشمند ور دست</h1>
-        <p>۹ قابلیت پیشرفته در یک فضای یکپارچه؛ هر ابزار مستقل و قابل استفاده است.</p></div>""",
+        <p>۸ ابزار پیشرفته در یک فضای یکپارچه؛ هر ابزار مستقل و قابل استفاده است.</p></div>""",
         unsafe_allow_html=True,
     )
     tabs = st.tabs([
@@ -2646,4 +2646,4 @@ def render_advanced_toolbox() -> None:
         workflow_goal = st.text_area("چه کاری را می‌خواهی ساده یا خودکار کنی؟", height=110, key="adv_auto_goal")
         workflow_tools = st.text_input("ابزارهای در دسترس (اختیاری)", key="adv_auto_tools", placeholder="مثلاً Gmail، Google Sheets، فایل‌های Excel")
         workflow_frequency = st.selectbox("تکرار کار", ["یک‌بار", "روزانه", "هفتگی", "ماهانه", "هنگام وقوع یک رویداد"], key="adv_auto_frequency")
-        if st.button("🪄 طراحی گردش‌کار", type="primary", key="adv_auto_run", use_container_width=True):
+        if st.button("🪄 طراحی گردش‌کار", type="primary", key="
