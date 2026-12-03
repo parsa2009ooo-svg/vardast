@@ -2646,4 +2646,4 @@ def render_advanced_toolbox() -> None:
         workflow_goal = st.text_area("چه کاری را می‌خواهی ساده یا خودکار کنی؟", height=110, key="adv_auto_goal")
         workflow_tools = st.text_input("ابزارهای در دسترس (اختیاری)", key="adv_auto_tools", placeholder="مثلاً Gmail، Google Sheets، فایل‌های Excel")
         workflow_frequency = st.selectbox("تکرار کار", ["یک‌بار", "روزانه", "هفتگی", "ماهانه", "هنگام وقوع یک رویداد"], key="adv_auto_frequency")
-        if st.button("🪄 طراحی گردش‌کار", type="primary", key="adv_auto_run", use_cont
+        if st.button("🪄 طراحی گردش‌کار", type="primary", key="adv_auto_run", use_container_width=True):
