@@ -2646,4 +2646,203 @@ def render_advanced_toolbox() -> None:
         workflow_goal = st.text_area("چه کاری را می‌خواهی ساده یا خودکار کنی؟", height=110, key="adv_auto_goal")
         workflow_tools = st.text_input("ابزارهای در دسترس (اختیاری)", key="adv_auto_tools", placeholder="مثلاً Gmail، Google Sheets، فایل‌های Excel")
         workflow_frequency = st.selectbox("تکرار کار", ["یک‌بار", "روزانه", "هفتگی", "ماهانه", "هنگام وقوع یک رویداد"], key="adv_auto_frequency")
-        if st.button("🪄 طراحی گردش‌کار", type="primary", key="
+        if st.button("🪄 طراحی گردش‌کار", type="primary", key="adv_auto_run", use_container_width=True):
+            if not workflow_goal.strip():
+                st.warning("کار موردنظر را شرح بده.")
+            else:
+                try:
+                    prompt = f"برای این کار یک طرح اتوماسیون امن طراحی کن. هدف: {workflow_goal}\nابزارهای موجود: {workflow_tools or 'نامشخص'}\nتناوب: {workflow_frequency}\nخروجی: هدف، مراحل، ورودی/خروجی، نقاط نیازمند تأیید انسانی، خطاهای محتمل، چک‌لیست راه‌اندازی و گزینه‌های ابزار. هیچ اقدام واقعی یا اجرای کد را ادعا نکن."
+                    st.session_state.adv_auto_result = advanced_ai(prompt, 0.25, 2300)
+                except Exception as exc:
+                    show_error("طراحی اتوماسیون ناموفق بود", exc)
+        if st.session_state.get("adv_auto_result"):
+            st.markdown(st.session_state.adv_auto_result)
+            st.download_button("⬇️ دریافت طرح اتوماسیون", st.session_state.adv_auto_result, "vardast_automation_plan.md", mime="text/markdown", key="adv_auto_download")
+
+
+
+# ============================================================
+# 18. PRACTICAL AI ASSISTANTS — 18 ADDITIONAL FEATURES
+# ============================================================
+
+def render_practical_assistants() -> None:
+    """A collection of 18 focused AI utilities using the configured Groq model."""
+    st.markdown(
+        """<div class="hero"><h1>🧩 دستیارهای کاربردی ور دست</h1>
+        <p>۱۸ ابزار تازه برای نوشتن، یادگیری، برنامه‌ریزی و تصمیم‌گیری؛ خروجی هر ابزار قابل دریافت است.</p></div>""",
+        unsafe_allow_html=True,
+    )
+
+    tool_specs = {
+        "🌍 مترجم هوشمند چندزبانه": "متن را به زبان مقصد ترجمه کن. معنی، لحن و اصطلاحات را حفظ کن؛ ابتدا ترجمه روان و سپس در صورت نیاز نکته‌های دشوار را بیاور.",
+        "✍️ ویراستار و اصلاح‌گر نگارش": "متن را از نظر املا، دستور زبان، نشانه‌گذاری، انسجام و روانی ویرایش کن. معنی و اطلاعات اصلی را تغییر نده. ابتدا نسخه ویرایش‌شده و سپس فهرست تغییرات مهم را بده.",
+        "🎭 بازنویسی با تغییر لحن": "متن را با لحن و سبک خواسته‌شده بازنویسی کن، بدون افزودن واقعیت جدید. اگر لحن مشخص نشده، نسخه‌ای روشن و حرفه‌ای بساز.",
+        "🧾 خلاصه‌ساز چندسطحی": "محتوا را در سه سطح خلاصه کن: یک‌جمله‌ای، کوتاه و تفصیلی. سپس نکات کلیدی و مواردی را که نباید در خلاصه گم شوند فهرست کن.",
+        "📰 تبدیل یادداشت به مقاله": "یادداشت‌های پراکنده را به یک مقاله منسجم با عنوان، مقدمه، بخش‌های اصلی و جمع‌بندی تبدیل کن. جاهای خالی اطلاعاتی را با برچسب «نیازمند تکمیل» مشخص کن و چیزی جعل نکن.",
+        "📨 نویسنده ایمیل و نامه": "یک ایمیل یا نامه کامل و مناسب بنویس. موضوع، سلام، متن اصلی، درخواست یا اقدام بعدی و پایان‌بندی داشته باشد. اطلاعات ناموجود را داخل کروشه به‌عنوان جای‌خالی بگذار.",
+        "👤 رزومه‌ساز و معرفی حرفه‌ای": "با استفاده از اطلاعاتی که کاربر داده، رزومه یا معرفی حرفه‌ای ساختارمند تهیه کن. تجربه، مهارت، مدرک یا دستاوردی را که ارائه نشده جعل نکن؛ موارد ناقص را به‌صورت جای‌خالی نشان بده.",
+        "📅 برنامه‌ریز مطالعه": "یک برنامه مطالعه واقع‌بینانه و قابل انعطاف بساز. زمان استراحت، مرور فاصله‌دار، تمرین و زمان جبرانی را در نظر بگیر. اگر اطلاعات کافی نیست، فرض‌ها را شفاف اعلام کن.",
+        "🗺️ برنامه‌ریز پروژه": "هدف را به مراحل، وظایف کوچک، ترتیب اجرا، وابستگی‌ها، زمان‌بندی تقریبی، ریسک‌ها و معیار پایان موفق تقسیم کن. تخمین‌ها را قطعی جلوه نده.",
+        "📝 صورت‌جلسه‌ساز": "از متن خام جلسه، صورت‌جلسه‌ای شامل موضوع، خلاصه بحث، تصمیم‌های قطعی، اقدام‌ها، مسئول هر اقدام و موعدهای ذکرشده بساز. مسئول یا موعد نامشخص را «تعیین نشده» بنویس.",
+        "❓ سازنده پرسش‌های متداول": "بر اساس متن ورودی، پرسش‌های پرتکرار و پاسخ‌های کوتاه و دقیق بساز. پاسخ خارج از متن را با برچسب «نیازمند منبع» مشخص کن.",
+        "📚 واژه‌نامه‌ساز": "اصطلاحات مهم متن را استخراج کن و برای هرکدام تعریف ساده، توضیح دقیق‌تر و یک مثال آموزشی ارائه بده. اصطلاحات تکراری را ادغام کن.",
+        "💡 توضیح‌دهنده مفاهیم دشوار": "موضوع را از پایه و با زبان ساده توضیح بده؛ از مثال روزمره، تشبیه، مراحل منطقی و در پایان یک جمع‌بندی استفاده کن. اگر موضوع تخصصی است، ساده‌سازی را با دقت علمی همراه کن.",
+        "⚖️ مربی مناظره و استدلال": "برای موضوع، استدلال‌های موافق و مخالف، شواهد موردنیاز، پرسش‌های نقادانه و پاسخ‌های احتمالی را آماده کن. دیدگاه‌ها را منصفانه ارائه بده و ادعاهای بدون شاهد را مشخص کن.",
+        "📱 تقویم محتوای شبکه اجتماعی": "برای موضوع و مخاطب مشخص، یک تقویم محتوایی پیشنهادی بساز؛ ایده پست، قالب، پیام اصلی، دعوت به اقدام و زمان‌بندی پیشنهادی ارائه بده. از ادعاهای ساختگی و وعده قطعی بازدید پرهیز کن.",
+        "🧠 بهینه‌ساز پرامپت": "درخواست خام را به یک پرامپت دقیق و قابل استفاده تبدیل کن. هدف، زمینه، ورودی‌ها، محدودیت‌ها، قالب خروجی و معیار کیفیت را مشخص کن. اگر اطلاعاتی کم است، جای‌خالی بگذار.",
+        "🔎 تحلیل گزینه‌ها و تصمیم‌یار": "گزینه‌ها را بر اساس معیارهای اعلام‌شده مقایسه کن؛ مزایا، معایب، ریسک‌ها، اطلاعات نامعلوم و شرایطی که هر گزینه مناسب‌تر است را توضیح بده. به‌جای تصمیم قطعی، منطق انتخاب را روشن کن.",
+        "📖 سازنده سؤال درک مطلب": "از متن داده‌شده پرسش‌های درک مطلب در سطوح آسان، متوسط و دشوار بساز؛ پاسخ‌نامه مستند به متن و اشاره به بخش پشتیبان را هم اضافه کن. از اطلاعات بیرون متن سؤال نساز.",
+    }
+
+    selected_tool = st.selectbox(
+        "انتخاب ابزار", list(tool_specs.keys()), key="practical_tool_choice"
+    )
+    st.caption(tool_specs[selected_tool])
+    source_label = "متن یا اطلاعات ورودی"
+    source_text = st.text_area(
+        source_label,
+        height=230,
+        key="practical_tool_source",
+        placeholder="متن، یادداشت، موضوع یا اطلاعاتی را که ابزار باید روی آن کار کند وارد کن...",
+    )
+    col_a, col_b = st.columns(2)
+    with col_a:
+        audience = st.text_input(
+            "مخاطب یا سطح موردنظر (اختیاری)",
+            key="practical_tool_audience",
+            placeholder="مثلاً دانش‌آموز، مشتری، مدیر، مبتدی...",
+        )
+    with col_b:
+        style = st.text_input(
+            "زبان، لحن یا محدودیت خاص (اختیاری)",
+            key="practical_tool_style",
+            placeholder="مثلاً فارسی رسمی، ساده، حداکثر یک صفحه...",
+        )
+    extra_context = st.text_area(
+        "توضیحات تکمیلی (اختیاری)", height=85, key="practical_tool_context"
+    )
+
+    if st.button("✨ اجرای دستیار انتخاب‌شده", type="primary", key="practical_tool_run", use_container_width=True):
+        if not source_text.strip():
+            st.warning("لطفاً ابتدا متن یا اطلاعات ورودی را وارد کن.")
+        else:
+            prompt = (
+                f"ابزار انتخاب‌شده: {selected_tool}\n"
+                f"دستور تخصصی: {tool_specs[selected_tool]}\n"
+                f"مخاطب/سطح: {audience or 'متناسب با متن ورودی'}\n"
+                f"زبان، لحن و محدودیت: {style or 'فارسی روان و منظم'}\n"
+                f"توضیحات تکمیلی: {extra_context or 'ندارد'}\n\n"
+                f"ورودی کاربر:\n{source_text[:18000]}\n\n"
+                "الزامات: پاسخ را با تیترهای روشن و قالب مناسب همان ابزار بنویس."
+                " اطلاعات، منبع، تجربه یا عدد ساختگی اضافه نکن. اگر داده‌ای کافی نیست،"
+                " صریحاً بگو یا جای‌خالی مشخص کن. خروجی باید قابل استفاده و آماده ویرایش باشد."
+            )
+            try:
+                with st.spinner("ور دست در حال آماده‌سازی خروجی است..."):
+                    st.session_state.practical_tool_result = advanced_ai(prompt, 0.25, 3600)
+                    st.session_state.practical_tool_result_title = selected_tool
+            except Exception as exc:
+                show_error("اجرای دستیار کاربردی ناموفق بود", exc)
+
+    result = st.session_state.get("practical_tool_result", "")
+    if result:
+        st.divider()
+        st.subheader(st.session_state.get("practical_tool_result_title", "خروجی ابزار"))
+        st.markdown(result)
+        st.download_button(
+            "⬇️ دریافت خروجی",
+            result,
+            file_name="vardast_practical_assistant.md",
+            mime="text/markdown",
+            key="practical_tool_download",
+            use_container_width=True,
+        )
+
+
+# ============================================================
+# 19. MAIN
+# ============================================================
+
+def main() -> None:
+    if not st.session_state.user:
+        auth_screen()
+        st.stop()
+
+    render_sidebar()
+    st.markdown(
+        f"""
+        <div class="hero">
+          <h1>⚡ ور دست</h1>
+          <p>همراه هوشمند تو؛ گفتگو، یادگیری، دانش‌نامه، تصویرسازی و ارائه</p>
+          <span class="small-muted">نسخه توسعه‌یافته · سازنده: {CREATOR}</span>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    # نمایش آکادمی مستقل از گفتگو است؛ وضعیت گفتگوی فعلی حفظ می‌شود.
+    if st.session_state.app_section == "🎙️ استودیوی صوت هوشمند":
+        render_audio_studio()
+        return
+    if st.session_state.app_section == "🎓 آکادمی ور دست":
+        render_academy_page()
+        return
+    if st.session_state.app_section == "📚 کتابخانه دانش":
+        render_knowledge_library()
+        return
+    if st.session_state.app_section == "🧰 ابزارهای پیشرفته":
+        render_advanced_toolbox()
+        return
+    if st.session_state.app_section == "🧩 دستیارهای کاربردی":
+        render_practical_assistants()
+        return
+
+    if not st.session_state.active_chat:
+        if st.session_state.chats:
+            st.info("یک گفتگو را از منوی کناری انتخاب کن یا گفتگوی تازه بساز.")
+        else:
+            st.info("برای شروع، روی «＋ گفتگوی جدید» بزن.")
+        st.stop()
+
+    if not st.session_state.chat_loaded:
+        load_messages(st.session_state.active_chat)
+
+    left, right = st.columns([4, 1])
+    with left:
+        st.subheader("💬 گفتگو با ور دست")
+        st.caption("پرسش، فایل، تصویر، صدا و ابزارهای کمکی در دسترس‌اند.")
+    with right:
+        render_export_panel()
+
+    if st.session_state.messages:
+        render_stats()
+        x, y = st.columns([1, 5])
+        with x:
+            if st.button("🌿 ساخت شاخه گفتگو", use_container_width=True):
+                create_branch()
+        with y:
+            if st.button("🔄 تولید دوباره آخرین پاسخ", use_container_width=True):
+                regenerate_answer()
+
+    render_chat_history()
+    uploaded, extra_text = render_file_panel()
+    render_voice_panel()
+    render_image_studio()
+    render_presentation_studio()
+
+    prompt = st.chat_input("پیامت را برای ور دست بنویس...")
+    if prompt:
+        library_context = knowledge_context_for_query(prompt)
+        combined_context = "\n\n---\nمنابع کتابخانه دانش:\n" + library_context if library_context else ""
+        handle_user_prompt(prompt, uploaded, (extra_text or "") + combined_context)
+        safe_rerun()
+
+    st.markdown("---")
+    st.markdown(
+        f"<div class='small-muted' style='text-align:center'>⚡ {APP_NAME} · ساخته‌شده توسط {CREATOR}</div>",
+        unsafe_allow_html=True,
+    )
+
+
+if __name__ == "__main__":
+    main()
