@@ -151,8 +151,17 @@ def get_supabase_client() -> Optional[Client]:
     return create_client(SUPABASE_URL, SUPABASE_ANON_KEY)
 
 
-groq = get_groq_client()
-supabase = get_supabase_client()
+CLIENT_INIT_ERRORS: dict[str, str] = {}
+try:
+    groq = get_groq_client()
+except Exception as _client_exc:
+    groq = None
+    CLIENT_INIT_ERRORS["groq"] = str(_client_exc)[:300]
+try:
+    supabase = get_supabase_client()
+except Exception as _client_exc:
+    supabase = None
+    CLIENT_INIT_ERRORS["supabase"] = str(_client_exc)[:300]
 
 DEFAULTS = {
     "user": None, "access_token": None, "active_chat": None,
@@ -535,6 +544,9 @@ def regenerate_answer() -> None:
 # ============================================================
 
 def extract_pdf_text(file_obj: Any) -> str:
+    raw_size = getattr(file_obj, "size", None)
+    if raw_size is not None and raw_size > 15 * 1024 * 1024:
+        raise ValueError("حجم PDF بیش از ۱۵ مگابایت است؛ فایل کوچک‌تری انتخاب کن.")
     reader = PdfReader(file_obj)
     parts = []
     for number, page in enumerate(reader.pages[:40], 1):
@@ -549,6 +561,8 @@ def extract_pdf_text(file_obj: Any) -> str:
 
 def extract_text_file(file_obj: Any) -> str:
     raw = file_obj.getvalue()
+    if len(raw) > 5 * 1024 * 1024:
+        raise ValueError("حجم فایل متنی بیش از ۵ مگابایت است.")
     for encoding in ("utf-8", "utf-8-sig", "cp1256", "latin-1"):
         try:
             return raw.decode(encoding)[:22000]
@@ -903,7 +917,7 @@ def render_sidebar() -> None:
         st.markdown("### 🧭 بخش‌های ور دست")
         st.radio(
             "انتخاب بخش",
-            ["گفتگو", "🎙️ استودیوی صوت هوشمند", "🎓 آکادمی ور دست", "📚 کتابخانه دانش", "🧰 ابزارهای پیشرفته", "🧩 دستیارهای کاربردی"],
+            ["گفتگو", "🎙️ استودیوی صوت هوشمند", "🎓 آکادمی ور دست", "📚 کتابخانه دانش", "🧰 ابزارهای پیشرفته", "🧩 دستیارهای کاربردی", "🚀 ۷۰ ابزار تازه", "₿ آزمایشگاه رمزارز"],
             key="app_section",
             label_visibility="collapsed",
         )
@@ -2362,6 +2376,8 @@ def extract_office_text(uploaded: Any) -> str:
     """Extract basic text from DOCX and XLSX without extra Python packages."""
     name = uploaded.name.lower()
     raw = uploaded.getvalue()
+    if len(raw) > 15 * 1024 * 1024:
+        raise ValueError("حجم فایل آفیس بیش از ۱۵ مگابایت است.")
     if name.endswith(".docx"):
         with zipfile.ZipFile(io.BytesIO(raw)) as zf:
             xml_data = zf.read("word/document.xml")
@@ -2759,9 +2775,537 @@ def render_practical_assistants() -> None:
         )
 
 
+
+
 # ============================================================
-# 19. MAIN
+# 19. VARDast 70 EXTRA TOOLS
 # ============================================================
+
+VARDast_70_TOOL_GROUPS = {'🎓 یادگیری و آموزش': [('طراح مسیر یادگیری',
+                        'برای مهارت یا موضوع، مسیر یادگیری مرحله\u200cای از پیش\u200cنیاز تا سطح پیشرفته '
+                        'بساز؛ هدف هر مرحله، تمرین و معیار عبور را مشخص کن.'),
+                       ('سازنده درس\u200cنامه',
+                        'ورودی را به درس\u200cنامه آموزشی با هدف یادگیری، توضیح مفاهیم، مثال، جمع\u200cبندی '
+                        'و واژه\u200cهای کلیدی تبدیل کن؛ از متن فراتر نرو مگر اطلاعات تکمیلی خواسته شده '
+                        'باشد.'),
+                       ('سازنده فلش\u200cکارت پیشرفته',
+                        'محتوا را به فلش\u200cکارت\u200cهای پرسش/پاسخ کوتاه و مستقل تبدیل کن؛ هر کارت فقط یک '
+                        'نکته داشته باشد.'),
+                       ('طراح تمرین مرحله\u200cای',
+                        'تمرین\u200cها را از ساده به دشوار مرتب کن؛ برای هر تمرین هدف و راهنمایی بده و پاسخ '
+                        'کامل را در بخش جداگانه قرار بده.'),
+                       ('تحلیل اشتباهات آموزشی',
+                        'پاسخ یا راه\u200cحل ارائه\u200cشده را بررسی کن؛ خطاها را دسته\u200cبندی کن، علت '
+                        'احتمالی را توضیح بده و مسیر اصلاح را نشان بده.'),
+                       ('نقشه مفهومی متنی',
+                        'مفاهیم اصلی، زیرمفهوم\u200cها و ارتباط میان آن\u200cها را به شکل درختی و متنی مرتب '
+                        'کن؛ رابطه\u200cهای نامطمئن را قطعی جلوه نده.'),
+                       ('طراح برنامه مرور فاصله\u200cدار',
+                        'از فهرست موضوعات، برنامه مرور فاصله\u200cدار و قابل تنظیم بساز؛ زمان\u200cهای مرور '
+                        'را پیشنهادی بنویس و زمان استراحت را لحاظ کن.')],
+ '✍️ نویسندگی و نشر': [('طراح ساختار کتاب',
+                        'موضوع را به ساختار کتاب شامل بخش\u200cها، فصل\u200cها، هدف هر فصل و ترتیب منطقی '
+                        'تبدیل کن؛ محتوای واقعی یا نقل\u200cقول جعلی نساز.'),
+                       ('داستان\u200cپرداز از طرح خام',
+                        'طرح داده\u200cشده را به داستان منسجم با آغاز، گسترش و پایان تبدیل کن؛ جزئیات '
+                        'تعیین\u200cکننده نامعلوم را به\u200cصورت جای\u200cخالی مشخص کن.'),
+                       ('سازنده سناریوی ویدئو',
+                        'برای موضوع، سناریوی ویدئویی با صحنه\u200cها، گفتار، تصویر پیشنهادی و زمان تقریبی '
+                        'بساز؛ ادعای واقعی بی\u200cمنبع اضافه نکن.'),
+                       ('سازنده پادکست',
+                        'طرح اپیزود پادکست شامل معرفی، بخش\u200cها، پرسش\u200cهای راهنما، گذارها و '
+                        'جمع\u200cبندی بنویس.'),
+                       ('عنوان\u200cساز حرفه\u200cای',
+                        'برای متن یا محصول، عنوان\u200cهای روشن و متنوع با سبک\u200cهای متفاوت پیشنهاد بده و '
+                        'دلیل تناسب هرکدام را کوتاه توضیح بده.'),
+                       ('بازبین انسجام متن',
+                        'ساختار و پیوستگی متن را بررسی کن؛ پرش\u200cهای منطقی، تکرار، ابهام و بخش\u200cهای '
+                        'نیازمند انتقال را مشخص کن.'),
+                       ('راهنمای سبک نگارش',
+                        'از نمونه متن داده\u200cشده یک راهنمای سبک شامل لحن، طول جمله، واژگان ترجیحی و قواعد '
+                        'یکدستی استخراج کن؛ ویژگی ناموجود را حدس نزن.')],
+ '💼 کسب\u200cوکار و کار': [('بوم مدل کسب\u200cوکار',
+                            'ایده را در اجزای بوم مدل کسب\u200cوکار سازمان\u200cدهی کن؛ فرضیه\u200cها و '
+                            'بخش\u200cهای نیازمند اعتبارسنجی را جدا کن.'),
+                           ('تحلیل مشتری هدف',
+                            'مخاطب\u200cهای احتمالی، نیازها، مسئله\u200cها و پرسش\u200cهای اعتبارسنجی را '
+                            'استخراج کن؛ اطلاعات جمعیت\u200cشناختی را بدون داده قطعی نساز.'),
+                           ('طراح ارزش پیشنهادی',
+                            'ارزش پیشنهادی را بر اساس مشکل مشتری، راه\u200cحل و تفاوت احتمالی صورت\u200cبندی '
+                            'کن؛ ادعاهای برتری را نیازمند اثبات علامت بزن.'),
+                           ('تحلیل رقبا از داده ورودی',
+                            'فقط با اطلاعاتی که کاربر می\u200cدهد جدول مقایسه رقبا بساز؛ خانه\u200cهای '
+                            'نامعلوم را «اطلاعات موجود نیست» بنویس.'),
+                           ('طراح فرایند کاری',
+                            'یک فرایند را به مراحل، ورودی، خروجی، مسئول، کنترل کیفیت و نقاط تحویل تقسیم کن.'),
+                           ('سازنده چک\u200cلیست کنترل کیفیت',
+                            'برای محصول یا فرایند توصیف\u200cشده، چک\u200cلیست قابل اجرا با معیار قبولی/رد و '
+                            'موارد ثبت شواهد بساز.'),
+                           ('تحلیل ریسک پروژه',
+                            'ریسک\u200cها را با احتمال، پیامد، نشانه هشدار و اقدام کاهشی دسته\u200cبندی کن؛ '
+                            'امتیازها را تخمینی معرفی کن.')],
+ '📊 داده و تحلیل': [('پاک\u200cسازی داده متنی',
+                     'داده متنی ورودی را از نظر فاصله\u200cها، قالب تاریخ، موارد تکراری و ناسازگاری\u200cهای '
+                     'آشکار بررسی کن؛ داده اصلی را بی\u200cاجازه حذف نکن.'),
+                    ('طراح ساختار CSV',
+                     'از نیاز توصیف\u200cشده، ستون\u200cهای مناسب CSV، نوع داده، نمونه ساختگیِ مشخص\u200cشده '
+                     'به\u200cعنوان نمونه و قواعد اعتبارسنجی پیشنهاد بده.'),
+                    ('تحلیل جدول ارسالی',
+                     'جدول یا داده متنی را خلاصه کن؛ روندها، مقادیر پرت و محدودیت نمونه را توضیح بده و '
+                     'محاسبه\u200cای را که داده کافی ندارد انجام\u200cشده جلوه نده.'),
+                    ('تعریف شاخص\u200cهای عملکرد',
+                     'برای هدف اعلام\u200cشده، KPI، تعریف دقیق، روش محاسبه، تناوب سنجش و محدودیت هر شاخص را '
+                     'پیشنهاد بده.'),
+                    ('طراح نظرسنجی',
+                     'پرسش\u200cنامه بی\u200cطرف با انواع سؤال، گزینه\u200cها و متن رضایت آگاهانه کوتاه '
+                     'بساز؛ سؤال القایی و اطلاعات غیرضروری نپرس.'),
+                    ('تحلیل بازخورد کاربران',
+                     'بازخوردها را به موضوع\u200cها، شدت مسئله، نمونه شواهد و اقدام\u200cهای پیشنهادی '
+                     'دسته\u200cبندی کن؛ فراوانی را فقط در صورت امکان شمارش گزارش بده.'),
+                    ('گزارش مدیریتی داده\u200cمحور',
+                     'از داده\u200cهای ورودی، گزارش شامل خلاصه اجرایی، یافته\u200cها، محدودیت\u200cها و '
+                     'پیشنهادهای قابل سنجش بساز؛ نتیجه\u200cگیری بی\u200cپشتوانه نکن.')],
+ '💻 برنامه\u200cنویسی و محصول دیجیتال': [('طراح معماری نرم\u200cافزار',
+                                          'نیازمندی\u200cها را به اجزای معماری، مرز مسئولیت\u200cها، جریان '
+                                          'داده و انتخاب\u200cهای فنی با مزایا و معایب تبدیل کن.'),
+                                         ('تبدیل نیازمندی به User Story',
+                                          'نیاز را به داستان کاربر، معیار پذیرش و موارد خارج از محدوده تبدیل '
+                                          'کن؛ ابهام\u200cها را جداگانه فهرست کن.'),
+                                         ('سازنده تست\u200cکیس',
+                                          'برای قابلیت توصیف\u200cشده تست\u200cکیس\u200cهای مثبت، منفی، مرزی '
+                                          'و دسترس\u200cپذیری بنویس؛ نتیجه اجرا را جعل نکن.'),
+                                         ('بازبین امنیت کد',
+                                          'کد ارائه\u200cشده را از نظر ریسک\u200cهای امنیتی رایج بررسی کن؛ '
+                                          'یافته\u200cها را با شدت، محل، اثر و راهکار دفاعی توضیح بده؛ از '
+                                          'ساخت سوءاستفاده عملیاتی خودداری کن.'),
+                                         ('مستندساز API',
+                                          'از قرارداد یا کد ارائه\u200cشده، مستندات API شامل مسیر، روش، '
+                                          'ورودی، خروجی، خطاها و مثال امن تهیه کن؛ موارد نامعلوم را مشخص '
+                                          'کن.'),
+                                         ('توضیح\u200cدهنده خطای فنی',
+                                          'پیام خطا و قطعه کد را به زبان ساده تحلیل کن؛ علت\u200cهای محتمل '
+                                          'را از علت قطعی جدا کن و مراحل تشخیص کم\u200cخطر بده.'),
+                                         ('طراح تجربه کاربری',
+                                          'جریان کاربر، صفحه\u200cها، حالت\u200cهای خالی/خطا/موفقیت و متن '
+                                          'دکمه\u200cها را برای محصول توصیف\u200cشده طراحی کن.')],
+ '🌐 زبان و ارتباطات': [('مربی مکالمه زبان',
+                        'بر اساس سطح و موضوع، مکالمه تمرینی کوتاه طراحی کن؛ اشتباه\u200cها را محترمانه اصلاح '
+                        'کن و فرصت پاسخ\u200cدادن به زبان\u200cآموز بده.'),
+                       ('سازنده تمرین واژگان',
+                        'از فهرست واژگان، معنی ساده، مثال تازه، هم\u200cنشینی و تمرین بازیابی بساز؛ '
+                        'معنی\u200cهای نامطمئن را مشخص کن.'),
+                       ('تمرین شنیداری متنی',
+                        'یک متن کوتاه مناسب سطح تعیین\u200cشده و پرسش\u200cهای فهم شنیداری طراحی کن؛ متن را '
+                        'به\u200cعنوان فایل صوتی تولیدشده معرفی نکن.'),
+                       ('شبیه\u200cساز مصاحبه شغلی',
+                        'پرسش\u200cهای مصاحبه متناسب با نقش بساز، پاسخ کاربر را ارزیابی کن و پیشنهاد بهبود '
+                        'بده؛ اطلاعات شخصی حساس درخواست نکن.'),
+                       ('آماده\u200cساز ارائه شفاهی',
+                        'متن را به گفتار طبیعی با مقدمه، گذارها، تأکیدها و پایان\u200cبندی تبدیل کن؛ زمان '
+                        'تقریبی را تخمینی اعلام کن.'),
+                       ('بازنویس ساده\u200cفهم',
+                        'متن تخصصی را برای مخاطب مشخص ساده کن؛ اصطلاحات ضروری را تعریف کن و دقت معنایی را '
+                        'حفظ کن.'),
+                       ('سازنده پاسخ حرفه\u200cای',
+                        'برای پیام یا موقعیت ارائه\u200cشده چند پاسخ محترمانه، روشن و متناسب با مرزهای '
+                        'ارتباطی پیشنهاد بده.')],
+ '🗓️ بهره\u200cوری و زندگی روزمره': [('برنامه\u200cریز هفتگی متعادل',
+                                      'کارها را در برنامه هفتگی واقع\u200cبینانه بچین؛ زمان استراحت، انعطاف '
+                                      'و اولویت\u200cها را لحاظ کن و از برنامه افراطی پرهیز کن.'),
+                                     ('اولویت\u200cبند وظایف',
+                                      'وظایف را بر اساس فوریت، اهمیت، زمان و وابستگی مرتب کن؛ دلیل اولویت هر '
+                                      'مورد را توضیح بده.'),
+                                     ('تقسیم کار بزرگ به گام کوچک',
+                                      'هدف مبهم یا بزرگ را به گام\u200cهای کوچک، شروع آسان، معیار پایان و '
+                                      'مانع احتمالی تبدیل کن.'),
+                                     ('آماده\u200cساز جلسه',
+                                      'برای جلسه، هدف، دستور جلسه زمان\u200cبندی\u200cشده، پیش\u200cخوانی، '
+                                      'تصمیم\u200cهای موردنیاز و پیگیری پس از جلسه تهیه کن.'),
+                                     ('سازنده چک\u200cلیست سفر',
+                                      'بر اساس مقصد، مدت و نوع سفر، چک\u200cلیست مدارک، وسایل، '
+                                      'آماده\u200cسازی و موارد قابل بررسی بساز؛ قوانین جاری را حدس نزن.'),
+                                     ('برنامه\u200cریز رویداد',
+                                      'رویداد را به زمان\u200cبندی، وظایف، مسئولیت\u200cها، نیازمندی\u200cها '
+                                      'و برنامه جایگزین تقسیم کن.'),
+                                     ('مربی عادت\u200cسازی سالم',
+                                      'برای عادت بی\u200cخطر، برنامه کوچک و انعطاف\u200cپذیر با محرک، اقدام '
+                                      'ساده و مرور پیشرفت طراحی کن؛ از فشار و سرزنش پرهیز کن.')],
+ '🎨 طراحی و خلاقیت': [('طراح هویت برند متنی',
+                       'برای نام یا پروژه، شخصیت برند، پیام اصلی، لحن، واژگان و چند شعار پیشنهادی بساز؛ '
+                       'ادعای ثبت\u200cپذیری نکن.'),
+                      ('ایده\u200cپرداز محصول',
+                       'ایده\u200cهای محصول را با مسئله هدف، کاربر احتمالی، نمونه اولیه و آزمایش اعتبارسنجی '
+                       'ارائه کن.'),
+                      ('طراح کمپین آگاهی\u200cبخشی',
+                       'کمپین اطلاع\u200cرسانی با هدف، مخاطب، پیام، کانال، تقویم و معیار سنجش طراحی کن؛ آمار '
+                       'نتیجه را پیش\u200cبینی قطعی نکن.'),
+                      ('طراح محتوای آموزشی تصویری',
+                       'برای یک موضوع، سناریوی اینفوگرافیک شامل تیتر، بخش\u200cها، متن کوتاه و پیشنهاد تصویر '
+                       'تدوین کن؛ خروجی تصویری تولیدشده ادعا نکن.'),
+                      ('سازنده ایده بازی آموزشی',
+                       'برای موضوع یادگیری، بازی آموزشی با هدف، قوانین، مراحل، امتیازدهی و بازخورد طراحی '
+                       'کن.'),
+                      ('طراح فعالیت گروهی',
+                       'فعالیت گروهی امن و فراگیر با هدف، مواد ساده، نقش\u200cها، زمان و روش بازتاب طراحی '
+                       'کن.'),
+                      ('توسعه\u200cدهنده ایده خلاق',
+                       'ایده خام را از چند زاویه بسط بده؛ نسخه\u200cهای ساده، کم\u200cهزینه و آزمایشی را '
+                       'جداگانه پیشنهاد کن.')],
+ '🔬 پژوهش و تفکر نقاد': [('طراح سؤال پژوهش',
+                          'موضوع کلی را به سؤال پژوهش روشن، دامنه، متغیرها یا مفاهیم و پرسش\u200cهای فرعی '
+                          'تبدیل کن.'),
+                         ('سازنده چارچوب نظری اولیه',
+                          'مفاهیم و رابطه\u200cهای احتمالی لازم برای چارچوب نظری را از متن ورودی '
+                          'سازمان\u200cدهی کن؛ منبع یا نظریه جعلی نساز.'),
+                         ('ارزیاب کیفیت منبع',
+                          'اطلاعات کتاب\u200cشناختی و متن منبع را با معیار اعتبار نویسنده، ناشر، تاریخ، '
+                          'شواهد و سوگیری بررسی کن؛ بدون دسترسی، صحت منبع را تأیید نکن.'),
+                         ('تشخیص ادعا و شاهد',
+                          'متن را به ادعا، شاهد، استدلال، فرض و نتیجه تقسیم کن؛ بخش\u200cهایی را که شاهد '
+                          'کافی ندارند مشخص کن.'),
+                         ('تحلیل سوگیری متن',
+                          'زبان احساسی، قاب\u200cبندی، حذف دیدگاه\u200cها و تعمیم\u200cهای متن را مشخص کن؛ '
+                          'نیت نویسنده را بدون شواهد قطعی ندان.'),
+                         ('مقایسه دو دیدگاه',
+                          'دو متن یا دیدگاه را بر اساس ادعا، شواهد، فرض\u200cها، نقاط قوت و محدودیت\u200cها '
+                          'مقایسه کن.'),
+                         ('طراح روش گردآوری داده',
+                          'برای سؤال پژوهش، روش\u200cهای ممکن گردآوری داده، محدودیت\u200cها، ملاحظات اخلاقی '
+                          'و نیاز به رضایت را پیشنهاد بده.')],
+ '🧰 ابزارهای تخصصی عمومی': [('سازنده واژه\u200cنامه پروژه',
+                             'اصطلاحات یک پروژه را با تعریف، کاربرد، شکل کوتاه و واژه\u200cهای مرتبط یکدست '
+                             'کن.'),
+                            ('تبدیل متن به چک\u200cلیست اجرایی',
+                             'دستورها و تعهدهای متن را به چک\u200cلیست قابل علامت\u200cزدن تبدیل کن؛ ترتیب و '
+                             'شرط\u200cها را حفظ کن.'),
+                            ('استخراج تصمیم و اقدام',
+                             'از متن، تصمیم\u200cهای قطعی، اقدام\u200cها، مسئولان، موعدها و موارد باز را جدا '
+                             'کن؛ موارد غایب را نامشخص بنویس.'),
+                            ('مقایسه نسخه\u200cهای متنی',
+                             'دو نسخه متن را از نظر افزوده\u200cها، حذف\u200cها، تغییر معنا و تغییر لحن '
+                             'مقایسه کن؛ تفاوت را به\u200cجای حدس نمایش بده.'),
+                            ('تبدیل قالب محتوا',
+                             'محتوا را به قالب درخواستی مانند جدول، FAQ، راهنما، چک\u200cلیست یا ساختار '
+                             'Markdown تبدیل کن؛ داده را حفظ کن.'),
+                            ('سازنده الگوی فرم',
+                             'برای هدف اعلام\u200cشده، فیلدهای ضروری فرم، نوع ورودی، راهنمای تکمیل و '
+                             'اعتبارسنجی حداقلی پیشنهاد بده.'),
+                            ('بازبین دسترس\u200cپذیری محتوا',
+                             'متن و ساختار رابط را از نظر زبان ساده، عنوان\u200cهای گویا، متن جایگزین '
+                             'پیشنهادی و وضوح دستورها بررسی کن.')]}
+
+
+def render_70_tools() -> None:
+    """Render 70 distinct prompt-driven utilities, grouped by practical domain."""
+    st.markdown(
+        """<div class="hero"><h1>🚀 ۷۰ ابزار تازه ور دست</h1>
+        <p>هفتاد ابزار مستقل برای یادگیری، نوشتن، کار، تحلیل، برنامه‌نویسی و خلاقیت.</p></div>""",
+        unsafe_allow_html=True,
+    )
+    st.caption(
+        "این ابزارها از مدل هوش مصنوعی فعلی ور دست استفاده می‌کنند. "
+        "آن‌ها خروجی متنی تولید می‌کنند و به‌تنهایی وب‌گردی، اجرای کد یا اقدام بیرونی انجام نمی‌دهند."
+    )
+
+    categories = list(VARDast_70_TOOL_GROUPS.keys())
+    category = st.selectbox("دسته ابزار", categories, key="tools70_category")
+    names = [item[0] for item in VARDast_70_TOOL_GROUPS[category]]
+    selected = st.selectbox("انتخاب ابزار", names, key="tools70_selected")
+    instruction = dict(VARDast_70_TOOL_GROUPS[category])[selected]
+    st.info(instruction)
+
+    uploaded = st.file_uploader(
+        "افزودن فایل مرجع (اختیاری: PDF، TXT یا MD)",
+        type=["pdf", "txt", "md"],
+        key="tools70_upload",
+    )
+    source = st.text_area(
+        "متن، موضوع یا اطلاعات ورودی",
+        height=220,
+        key="tools70_source",
+        placeholder="اطلاعاتی را که ابزار باید روی آن کار کند وارد کن...",
+    )
+    c1, c2 = st.columns(2)
+    with c1:
+        audience = st.text_input(
+            "مخاطب یا سطح (اختیاری)", key="tools70_audience",
+            placeholder="مثلاً مبتدی، دانش‌آموز، مدیر..."
+        )
+    with c2:
+        output_format = st.selectbox(
+            "قالب خروجی",
+            ["ساختار مناسب ابزار", "فهرست مرحله‌ای", "جدول", "گزارش رسمی", "متن ساده و کوتاه"],
+            key="tools70_format",
+        )
+    constraints = st.text_area(
+        "محدودیت‌ها یا توضیحات تکمیلی (اختیاری)",
+        height=80, key="tools70_constraints",
+    )
+
+    if st.button("✨ اجرای ابزار", type="primary", key="tools70_run", use_container_width=True):
+        source_text = source.strip()
+        if uploaded is not None:
+            try:
+                file_text = (
+                    extract_pdf_text(uploaded)
+                    if uploaded.name.lower().endswith(".pdf")
+                    else extract_text_file(uploaded)
+                )
+                source_text = (source_text + "\n\n" + file_text).strip()
+            except Exception as exc:
+                show_error("خواندن فایل مرجع ناموفق بود", exc)
+                source_text = ""
+        if not source_text:
+            st.warning("ابتدا متن یا فایل مرجع را وارد کن.")
+        else:
+            prompt = (
+                f"نام ابزار: {selected}\n"
+                f"دستور تخصصی: {instruction}\n"
+                f"مخاطب: {audience or 'متناسب با ورودی'}\n"
+                f"قالب خروجی: {output_format}\n"
+                f"محدودیت‌ها: {constraints or 'موردی اعلام نشده'}\n\n"
+                f"ورودی کاربر:\n{source_text[:20000]}\n\n"
+                "خروجی را دقیق، روشن و قابل استفاده بنویس. داده، منبع، عدد، تجربه یا واقعیت ساختگی اضافه نکن. "
+                "اگر اطلاعات کافی نیست، آن را صریحاً اعلام کن و فرض‌ها را از واقعیت جدا نگه دار. "
+                "در موضوعات حساس، ایمنی و حریم خصوصی را رعایت کن."
+            )
+            try:
+                with st.spinner("ور دست در حال اجرای ابزار است..."):
+                    result = advanced_ai(prompt, 0.25, 3800)
+                st.session_state.tools70_result = result
+                st.session_state.tools70_result_title = selected
+                st.success("خروجی آماده شد.")
+            except Exception as exc:
+                show_error("اجرای ابزار ناموفق بود", exc)
+
+    result = st.session_state.get("tools70_result", "")
+    if result:
+        st.divider()
+        st.subheader(st.session_state.get("tools70_result_title", "خروجی ابزار"))
+        st.markdown(result)
+        st.download_button(
+            "⬇️ دریافت خروجی",
+            result,
+            file_name="vardast_70_tools_output.md",
+            mime="text/markdown",
+            key="tools70_download",
+            use_container_width=True,
+        )
+
+
+
+# ============================================================
+# 20. CRYPTO LEARNING & PAPER-TRADING LAB (EDUCATIONAL ONLY)
+# ============================================================
+
+@st.cache_data(ttl=120, show_spinner=False)
+def fetch_crypto_market_data() -> list[dict[str, Any]]:
+    """Fetch public market snapshots. Provider availability/rate limits may vary."""
+    endpoint = "https://api.coingecko.com/api/v3/coins/markets"
+    params = {
+        "vs_currency": "usd", "order": "market_cap_desc",
+        "per_page": 30, "page": 1, "sparkline": "false",
+        "price_change_percentage": "24h,7d",
+    }
+    response = requests.get(
+        endpoint, params=params, timeout=(8, 18),
+        headers={"accept": "application/json", "User-Agent": "VardastEducationalDashboard/1.0"},
+    )
+    response.raise_for_status()
+    payload = response.json()
+    if not isinstance(payload, list):
+        raise ValueError("ساختار داده بازار معتبر نیست.")
+    clean: list[dict[str, Any]] = []
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        try:
+            price = float(item.get("current_price"))
+            if price <= 0:
+                continue
+            clean.append({
+                "id": str(item.get("id", "")),
+                "name": str(item.get("name", "نامشخص"))[:80],
+                "symbol": str(item.get("symbol", "")).upper()[:12],
+                "price": price,
+                "change_24h": float(item.get("price_change_percentage_24h") or 0),
+                "change_7d": float(item.get("price_change_percentage_7d_in_currency") or 0),
+                "market_cap": float(item.get("market_cap") or 0),
+                "volume_24h": float(item.get("total_volume") or 0),
+                "rank": int(item.get("market_cap_rank") or 0),
+                "updated": str(item.get("last_updated") or ""),
+            })
+        except (TypeError, ValueError, OverflowError):
+            continue
+    if not clean:
+        raise ValueError("داده معتبر قیمت دریافت نشد.")
+    return clean
+
+
+def _crypto_fmt(value: float, currency: str = "USD") -> str:
+    if currency == "USD":
+        return f"${value:,.4f}" if abs(value) < 1 else f"${value:,.2f}"
+    return f"{value:,.2f}"
+
+
+def render_crypto_lab() -> None:
+    st.markdown(
+        """<div class="hero"><h1>₿ آزمایشگاه آموزش بازار رمزارز</h1>
+        <p>آشنایی با داده‌های بازار، مفاهیم پایه و تمرین معامله‌گری مجازی بدون پول واقعی.</p></div>""",
+        unsafe_allow_html=True,
+    )
+    st.warning(
+        "این بخش آموزشی است؛ توصیه خرید یا فروش نیست و هیچ سفارش واقعی ثبت نمی‌کند. "
+        "قیمت‌ها ممکن است با تأخیر باشند یا به‌دلیل محدودیت سرویس نمایش داده نشوند. "
+        "برای افراد زیر ۱۸ سال فقط از حالت آموزشی و مجازی استفاده شود؛ کیف پول یا حساب صرافی متصل نیست."
+    )
+    tab_market, tab_paper, tab_learn = st.tabs(["📈 نمای بازار", "🧪 تمرین مجازی", "📘 آموزش و تحلیل مفهومی"])
+
+    with tab_market:
+        st.subheader("نمای کلی بازار رمزارز")
+        if st.button("🔄 به‌روزرسانی داده بازار", key="crypto_refresh"):
+            fetch_crypto_market_data.clear()
+        market = []
+        try:
+            with st.spinner("در حال دریافت داده عمومی بازار..."):
+                market = fetch_crypto_market_data()
+            st.caption("منبع: CoinGecko API عمومی · حافظه موقت حدود ۲ دقیقه · واحد قیمت: دلار آمریکا")
+            rows = []
+            for coin in market:
+                rows.append({
+                    "رتبه": coin["rank"], "رمزارز": coin["name"], "نماد": coin["symbol"],
+                    "قیمت (USD)": _crypto_fmt(coin["price"]),
+                    "تغییر ۲۴ ساعت": f'{coin["change_24h"]:+.2f}%',
+                    "تغییر ۷ روز": f'{coin["change_7d"]:+.2f}%',
+                    "ارزش بازار": _crypto_fmt(coin["market_cap"]),
+                })
+            st.dataframe(rows, use_container_width=True, hide_index=True)
+            chosen = st.selectbox(
+                "انتخاب رمزارز برای مشاهده جزئیات", market,
+                format_func=lambda x: f'{x["name"]} ({x["symbol"]})',
+                key="crypto_market_selected",
+            )
+            if chosen:
+                a, b, c, d = st.columns(4)
+                a.metric("قیمت فعلی", _crypto_fmt(chosen["price"]))
+                b.metric("تغییر ۲۴ ساعت", f'{chosen["change_24h"]:+.2f}%')
+                c.metric("حجم ۲۴ ساعت", _crypto_fmt(chosen["volume_24h"]))
+                d.metric("رتبه ارزش بازار", f'#{chosen["rank"]}')
+                st.caption(f'آخرین زمان گزارش‌شده توسط منبع: {chosen["updated"] or "اعلام نشده"}')
+                st.session_state.crypto_last_market = market
+        except Exception as exc:
+            st.error("داده زنده بازار فعلاً در دسترس نیست. ممکن است شبکه میزبان یا محدودیت سرویس مانع دریافت شده باشد.")
+            st.caption(f"جزئیات فنی: {str(exc)[:240]}")
+            st.info("می‌توانی از زبانه آموزش برای یادگیری مفاهیم استفاده کنی؛ قیمت ساختگی نمایش داده نمی‌شود.")
+
+    with tab_paper:
+        st.subheader("سبد تمرینی با موجودی مجازی")
+        st.caption("اطلاعات این شبیه‌ساز فقط در نشست فعلی مرورگر نگهداری می‌شود و پول واقعی درگیر نیست.")
+        st.session_state.setdefault("crypto_paper_cash", 10000.0)
+        st.session_state.setdefault("crypto_paper_holdings", {})
+        st.session_state.setdefault("crypto_paper_history", [])
+        st.metric("موجودی مجازی اولیه", "$10,000.00")
+        cash = float(st.session_state.crypto_paper_cash)
+        holdings = st.session_state.crypto_paper_holdings
+        try:
+            market = fetch_crypto_market_data()
+            by_symbol = {x["symbol"]: x for x in market}
+            if not by_symbol:
+                raise ValueError("فهرست بازار خالی است.")
+            coin_symbol = st.selectbox("رمزارز تمرینی", list(by_symbol), format_func=lambda x: f'{by_symbol[x]["name"]} ({x})', key="crypto_paper_symbol")
+            coin = by_symbol[coin_symbol]
+            side = st.radio("عملیات مجازی", ["خرید مجازی", "فروش مجازی"], horizontal=True, key="crypto_paper_side")
+            quantity = st.number_input("مقدار رمزارز", min_value=0.00000001, value=0.001, step=0.001, format="%.8f", key="crypto_paper_quantity")
+            fee_rate = 0.001
+            gross = float(quantity) * coin["price"]
+            fee = gross * fee_rate
+            st.write(f'قیمت مرجع: **{_crypto_fmt(coin["price"])}** · کارمزد فرضی شبیه‌ساز: **۰٫۱٪** · ارزش تقریبی: **{_crypto_fmt(gross)}**')
+            current_qty = float(holdings.get(coin_symbol, 0.0))
+            st.caption(f"موجودی مجازی {coin_symbol}: {current_qty:.8f}")
+            if st.button("ثبت عملیات مجازی", type="primary", key="crypto_paper_submit", use_container_width=True):
+                if quantity <= 0:
+                    st.error("مقدار باید بیشتر از صفر باشد.")
+                elif side == "خرید مجازی" and gross + fee > cash:
+                    st.error("موجودی مجازی برای این تمرین کافی نیست.")
+                elif side == "فروش مجازی" and quantity > current_qty:
+                    st.error("مقدار فروش از موجودی مجازی بیشتر است.")
+                else:
+                    if side == "خرید مجازی":
+                        st.session_state.crypto_paper_cash = cash - gross - fee
+                        holdings[coin_symbol] = current_qty + float(quantity)
+                    else:
+                        st.session_state.crypto_paper_cash = cash + gross - fee
+                        holdings[coin_symbol] = max(0.0, current_qty - float(quantity))
+                    st.session_state.crypto_paper_history.insert(0, {
+                        "زمان": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                        "نوع": side, "نماد": coin_symbol, "مقدار": float(quantity),
+                        "قیمت مرجع USD": coin["price"], "کارمزد فرضی USD": fee,
+                    })
+                    st.success("عملیات فقط در شبیه‌ساز ثبت شد؛ هیچ سفارش واقعی ارسال نشد.")
+                    st.rerun()
+            st.divider()
+            st.metric("وجه نقد مجازی باقی‌مانده", _crypto_fmt(float(st.session_state.crypto_paper_cash)))
+            portfolio_value = 0.0
+            portfolio_rows = []
+            for symbol, qty in holdings.items():
+                info = by_symbol.get(symbol)
+                if info and qty > 0:
+                    value = float(qty) * info["price"]
+                    portfolio_value += value
+                    portfolio_rows.append({"نماد": symbol, "مقدار": f"{qty:.8f}", "قیمت مرجع": _crypto_fmt(info["price"]), "ارزش مجازی": _crypto_fmt(value)})
+            total_value = float(st.session_state.crypto_paper_cash) + portfolio_value
+            st.metric("ارزش کل سبد مجازی", _crypto_fmt(total_value), delta=_crypto_fmt(total_value - 10000.0))
+            if portfolio_rows:
+                st.dataframe(portfolio_rows, use_container_width=True, hide_index=True)
+            history = st.session_state.crypto_paper_history
+            if history:
+                st.subheader("سوابق تمرین")
+                st.dataframe(history[:30], use_container_width=True, hide_index=True)
+            if st.button("پاک‌کردن و شروع دوباره شبیه‌ساز", key="crypto_paper_reset"):
+                st.session_state.crypto_paper_cash = 10000.0
+                st.session_state.crypto_paper_holdings = {}
+                st.session_state.crypto_paper_history = []
+                st.rerun()
+        except Exception as exc:
+            st.warning("برای تمرین مجازی، دریافت قیمت مرجع از سرویس عمومی لازم است و فعلاً انجام نشد.")
+            st.caption(str(exc)[:240])
+
+    with tab_learn:
+        st.subheader("آموزش مفاهیم بازار")
+        concepts = {
+            "بلاک‌چین": "دفترکل توزیع‌شده‌ای که داده‌ها را در قالب بلوک‌های مرتبط نگهداری می‌کند.",
+            "رمزارز": "دارایی دیجیتالی که از رمزنگاری و شبکه‌های رایانه‌ای برای ثبت و انتقال استفاده می‌کند.",
+            "ارزش بازار": "قیمت واحد ضرب‌در تعداد واحدهای در گردش؛ به‌تنهایی معیار کیفیت یا امنیت نیست.",
+            "حجم معاملات": "مقدار ارزش معامله‌شده در یک بازه؛ حجم بالا به‌تنهایی جهت آینده قیمت را مشخص نمی‌کند.",
+            "نوسان": "میزان تغییرپذیری قیمت در طول زمان؛ نوسان زیاد می‌تواند ریسک را افزایش دهد.",
+            "استیبل‌کوین": "توکنی که معمولاً برای دنبال‌کردن ارزش یک دارایی مرجع طراحی می‌شود؛ حفظ برابری آن تضمین‌شده نیست.",
+            "کیف پول": "ابزاری برای مدیریت کلیدهای دسترسی دارایی دیجیتال؛ نگهداری امن کلیدها اهمیت حیاتی دارد.",
+            "کارمزد شبکه": "هزینه پردازش تراکنش در شبکه که با شلوغی شبکه و سازوکار آن تغییر می‌کند.",
+        }
+        concept = st.selectbox("مفهوم موردنظر", list(concepts), key="crypto_concept")
+        st.info(concepts[concept])
+        st.caption("این توضیح‌ها آموزشی و مقدماتی‌اند و جایگزین بررسی مستقل امنیت، قوانین یا ریسک‌های بازار نیستند.")
+        question = st.text_area("پرسش آموزشی درباره رمزارزها", key="crypto_learning_question", placeholder="مثلاً تفاوت ارزش بازار و حجم معاملات چیست؟")
+        if st.button("توضیح آموزشی با ور دست", key="crypto_learning_explain", use_container_width=True):
+            if not question.strip():
+                st.warning("پرسش آموزشی را بنویس.")
+            else:
+                try:
+                    with st.spinner("در حال آماده‌سازی توضیح آموزشی..."):
+                        answer = advanced_ai(
+                            "فقط آموزش عمومی و بی‌طرف ارائه کن. توصیه خرید/فروش، پیش‌بینی قطعی قیمت، سیگنال معاملاتی یا تشویق به استفاده از پول واقعی نده. "
+                            "اگر داده زنده در اختیار نیست، ادعای زنده‌بودن نکن. پرسش:\n" + question[:3000],
+                            0.2, 1800,
+                        )
+                    st.markdown(answer)
+                except Exception as exc:
+                    show_error("توضیح آموزشی آماده نشد", exc)
+
+
+# ============================================================
+# 21. MAIN
+# ============================================================
+
 
 def main() -> None:
     if not st.session_state.user:
@@ -2795,6 +3339,12 @@ def main() -> None:
         return
     if st.session_state.app_section == "🧩 دستیارهای کاربردی":
         render_practical_assistants()
+        return
+    if st.session_state.app_section == "🚀 ۷۰ ابزار تازه":
+        render_70_tools()
+        return
+    if st.session_state.app_section == "₿ آزمایشگاه رمزارز":
+        render_crypto_lab()
         return
 
     if not st.session_state.active_chat:
