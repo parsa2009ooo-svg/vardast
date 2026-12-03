@@ -29,6 +29,7 @@ import tempfile
 import time
 import urllib.parse
 import zipfile
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -902,7 +903,7 @@ def render_sidebar() -> None:
         st.markdown("### 🧭 بخش‌های ور دست")
         st.radio(
             "انتخاب بخش",
-            ["گفتگو", "🎙️ استودیوی صوت هوشمند", "🎓 آکادمی ور دست", "📚 کتابخانه دانش"],
+            ["گفتگو", "🎙️ استودیوی صوت هوشمند", "🎓 آکادمی ور دست", "📚 کتابخانه دانش", "🧰 ابزارهای پیشرفته"],
             key="app_section",
             label_visibility="collapsed",
         )
@@ -2335,84 +2336,314 @@ def render_academy_page() -> None:
     st.markdown(f"<div class='small-muted' style='text-align:center'>⚡ {APP_NAME} · ساخته‌شده توسط {CREATOR}</div>", unsafe_allow_html=True)
 
 
+
+
 # ============================================================
-# 16. MAIN
+# 17. ADVANCED TOOLBOX — 9 FEATURE ROADMAP
 # ============================================================
 
-def main() -> None:
-    if not st.session_state.user:
-        auth_screen()
-        st.stop()
+def advanced_ai(prompt: str, temperature: float = 0.25, max_tokens: int = 2600) -> str:
+    """Shared model call for the advanced toolbox."""
+    if groq is None:
+        raise RuntimeError("کلید GROQ_API_KEY در تنظیمات Render تنظیم نشده است.")
+    result = groq.chat.completions.create(
+        model=GROQ_MODEL,
+        messages=[
+            {"role": "system", "content": SYSTEM_PROMPT + "\nخروجی را دقیق، کاربردی و قابل استفاده ارائه کن. اگر چیزی قطعی نیست، مشخص کن."},
+            {"role": "user", "content": prompt[:24000]},
+        ],
+        temperature=temperature,
+        max_tokens=max_tokens,
+    )
+    return (result.choices[0].message.content or "").strip()
 
-    render_sidebar()
+
+def extract_office_text(uploaded: Any) -> str:
+    """Extract basic text from DOCX and XLSX without extra Python packages."""
+    name = uploaded.name.lower()
+    raw = uploaded.getvalue()
+    if name.endswith(".docx"):
+        with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+            xml_data = zf.read("word/document.xml")
+        root = ET.fromstring(xml_data)
+        ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+        paragraphs = []
+        for paragraph in root.findall(".//w:p", ns):
+            value = "".join(node.text or "" for node in paragraph.findall(".//w:t", ns))
+            if value.strip():
+                paragraphs.append(value)
+        return "\n".join(paragraphs)[:30000]
+    if name.endswith(".xlsx"):
+        with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+            shared = []
+            if "xl/sharedStrings.xml" in zf.namelist():
+                root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+                ns = {"a": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+                for item in root.findall(".//a:si", ns):
+                    shared.append("".join(x.text or "" for x in item.findall(".//a:t", ns)))
+            sheets = [x for x in zf.namelist() if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", x)]
+            output = []
+            ns = {"a": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+            for sheet_name in sheets[:8]:
+                root = ET.fromstring(zf.read(sheet_name))
+                output.append(f"\n[{sheet_name}]")
+                for row in root.findall(".//a:sheetData/a:row", ns):
+                    cells = []
+                    for cell in row.findall("a:c", ns):
+                        value_node = cell.find("a:v", ns)
+                        value = value_node.text if value_node is not None else ""
+                        if cell.attrib.get("t") == "s" and value.isdigit():
+                            idx = int(value)
+                            value = shared[idx] if idx < len(shared) else value
+                        cells.append(f"{cell.attrib.get('r','')}: {value}")
+                    if cells:
+                        output.append(" | ".join(cells))
+            return "\n".join(output)[:30000]
+    raise ValueError("این نوع فایل پشتیبانی نمی‌شود.")
+
+
+def web_search_basic(query: str, limit: int = 6) -> list[dict[str, str]]:
+    """Lightweight public web search via DuckDuckGo HTML; may be unavailable on some hosts."""
+    url = "https://html.duckduckgo.com/html/?q=" + urllib.parse.quote(query)
+    response = requests.get(
+        url, timeout=18,
+        headers={"User-Agent": "Mozilla/5.0 (compatible; VardastResearch/1.0)"}
+    )
+    response.raise_for_status()
+    page = response.text
+    blocks = re.findall(
+        r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>(.*?)(?=<div class="result|</body>)',
+        page, flags=re.I | re.S
+    )
+    results = []
+    for href, title, tail in blocks[:limit]:
+        title = re.sub(r"<.*?>", "", title)
+        title = re.sub(r"\s+", " ", title).strip()
+        snippet_match = re.search(r'class="result__snippet"[^>]*>(.*?)</', tail, flags=re.I | re.S)
+        snippet = re.sub(r"<.*?>", "", snippet_match.group(1)) if snippet_match else ""
+        title = __import__("html").unescape(title)
+        snippet = __import__("html").unescape(re.sub(r"\s+", " ", snippet)).strip()
+        href = __import__("html").unescape(href)
+        if href.startswith("//"):
+            href = "https:" + href
+        if title and href.startswith("http"):
+            results.append({"title": title, "url": href, "snippet": snippet})
+    return results
+
+
+def render_advanced_toolbox() -> None:
     st.markdown(
-        f"""
-        <div class="hero">
-          <h1>⚡ ور دست</h1>
-          <p>همراه هوشمند تو؛ گفتگو، یادگیری، دانش‌نامه، تصویرسازی و ارائه</p>
-          <span class="small-muted">نسخه توسعه‌یافته · سازنده: {CREATOR}</span>
-        </div>
-        """,
+        """<div class="hero"><h1>🧰 مرکز ابزارهای هوشمند ور دست</h1>
+        <p>۹ قابلیت پیشرفته در یک فضای یکپارچه؛ هر ابزار مستقل و قابل استفاده است.</p></div>""",
         unsafe_allow_html=True,
     )
+    tabs = st.tabs([
+        "💻 برنامه‌نویس", "🧪 ارزیابی پاسخ", "🌐 تحقیق وب", "🧠 شورای AI",
+        "🖥️ سایت‌ساز", "📂 تحلیل فایل", "🔬 آزمایشگاه", "⚙️ اتوماسیون"
+    ])
 
-    # نمایش آکادمی مستقل از گفتگو است؛ وضعیت گفتگوی فعلی حفظ می‌شود.
-    if st.session_state.app_section == "🎙️ استودیوی صوت هوشمند":
-        render_audio_studio()
-        return
-    if st.session_state.app_section == "🎓 آکادمی ور دست":
-        render_academy_page()
-        return
-    if st.session_state.app_section == "📚 کتابخانه دانش":
-        render_knowledge_library()
-        return
+    # 1) Programming assistant
+    with tabs[0]:
+        st.subheader("💻 دستیار هوشمند برنامه‌نویسی")
+        st.caption("نوشتن، توضیح، اشکال‌زدایی، بازبینی و بهینه‌سازی کد.")
+        task = st.selectbox("نوع عملیات", ["نوشتن کد جدید", "رفع خطای کد", "توضیح خط‌به‌خط", "بهینه‌سازی و بازبینی", "نوشتن تست"], key="adv_code_task")
+        language = st.selectbox("زبان یا فناوری", ["Python", "JavaScript", "HTML/CSS", "SQL", "Java", "C++", "Dart/Flutter", "زبان دیگر"], key="adv_code_lang")
+        code_input = st.text_area("کد فعلی (در صورت وجود)", height=190, key="adv_code_input", placeholder="کد یا پیام خطا را اینجا قرار بده...")
+        code_goal = st.text_area("شرح دقیق خواسته", height=110, key="adv_code_goal", placeholder="برنامه باید چه کاری انجام دهد؟")
+        if st.button("✨ اجرای دستیار برنامه‌نویسی", type="primary", key="adv_code_run", use_container_width=True):
+            if not code_goal.strip() and not code_input.strip():
+                st.warning("شرح خواسته یا کد را وارد کن.")
+            else:
+                prompt = f"وظیفه: {task}\nزبان: {language}\nشرح کاربر:\n{code_goal}\nکد یا خطا:\n{code_input}\n\nپاسخ را با این ساختار بده: تشخیص/طرح، کد کامل در صورت نیاز، توضیح تغییرات، روش اجرای امن و تست. هیچ API key یا رمز واقعی درخواست نکن. کد را بدون حذف قابلیت‌های نامرتبط بازنویسی نکن."
+                try:
+                    with st.spinner("در حال بررسی و تولید راه‌حل..."):
+                        st.session_state.adv_code_result = advanced_ai(prompt, 0.2, 3500)
+                except Exception as exc:
+                    show_error("دستیار برنامه‌نویسی ناموفق بود", exc)
+        if st.session_state.get("adv_code_result"):
+            st.markdown(st.session_state.adv_code_result)
+            st.download_button("⬇️ دریافت خروجی برنامه‌نویسی", st.session_state.adv_code_result, "vardast_code_assistant.md", mime="text/markdown", key="adv_code_download", use_container_width=True)
 
-    if not st.session_state.active_chat:
-        if st.session_state.chats:
-            st.info("یک گفتگو را از منوی کناری انتخاب کن یا گفتگوی تازه بساز.")
+    # 2) Answer evaluator
+    with tabs[1]:
+        st.subheader("🧪 ارزیابی و اصلاح هوشمند پاسخ")
+        answer_text = st.text_area("پاسخی که می‌خواهی بررسی شود", height=220, key="adv_eval_text")
+        criteria = st.multiselect("معیارهای ارزیابی", ["درستی اطلاعات", "کامل‌بودن", "وضوح و نگارش", "استدلال", "منابع و شواهد"], default=["درستی اطلاعات", "کامل‌بودن", "وضوح و نگارش"], key="adv_eval_criteria")
+        eval_context = st.text_area("صورت سؤال یا متن مرجع (اختیاری)", height=100, key="adv_eval_context")
+        if st.button("🔍 ارزیابی پاسخ", type="primary", key="adv_eval_run", use_container_width=True):
+            if not answer_text.strip():
+                st.warning("ابتدا پاسخ را وارد کن.")
+            else:
+                try:
+                    prompt = f"پاسخ زیر را با معیارهای {', '.join(criteria)} ارزیابی کن. اگر مرجع داده شده، آن را مبنا قرار بده. امتیاز از 100 فقط تخمینی است و قطعیت علمی را ادعا نکن. خطاها، نکات مثبت، موارد نامطمئن و نسخه اصلاح‌شده را جدا کن.\nمرجع/سؤال:\n{eval_context}\nپاسخ:\n{answer_text}"
+                    with st.spinner("در حال ارزیابی..."):
+                        st.session_state.adv_eval_result = advanced_ai(prompt, 0.15, 2600)
+                except Exception as exc:
+                    show_error("ارزیابی ناموفق بود", exc)
+        if st.session_state.get("adv_eval_result"):
+            st.markdown(st.session_state.adv_eval_result)
+            st.download_button("⬇️ دریافت گزارش ارزیابی", st.session_state.adv_eval_result, "vardast_answer_review.md", mime="text/markdown", key="adv_eval_download")
+
+    # 3) Web research
+    with tabs[2]:
+        st.subheader("🌐 حالت تحقیق اینترنتی")
+        st.caption("جست‌وجوی وب از طریق DuckDuckGo و سپس جمع‌بندی منابع پیدا‌شده. دسترسی سرویس جست‌وجو به شبکه میزبان وابسته است.")
+        research_query = st.text_input("موضوع تحقیق", key="adv_research_query", placeholder="مثلاً کاربرد انرژی خورشیدی در شهرها")
+        research_depth = st.selectbox("تعداد نتایج", [4, 6, 8], index=1, key="adv_research_depth")
+        if st.button("🌍 جست‌وجو و تهیه گزارش", type="primary", key="adv_research_run", use_container_width=True):
+            if not research_query.strip():
+                st.warning("موضوع تحقیق را وارد کن.")
+            else:
+                try:
+                    with st.spinner("در حال جست‌وجوی وب..."):
+                        found = web_search_basic(research_query, research_depth)
+                    st.session_state.adv_research_results = found
+                    if found:
+                        source_text = "\n\n".join(f"عنوان: {x['title']}\nپیوند: {x['url']}\nخلاصه نتیجه: {x['snippet']}" for x in found)
+                        st.session_state.adv_research_report = advanced_ai(
+                            "با تکیه فقط بر داده‌های نتایج زیر یک گزارش ساختارمند بنویس. محدودیت‌ها را توضیح بده؛ اگر داده‌ای در نتایج نیست حدس نزن. منابع را با عنوان و نشانی دقیق فهرست کن. این نتایج را منابع اولیه قطعی فرض نکن.\n\n" + source_text,
+                            0.2, 3000
+                        )
+                    else:
+                        st.session_state.adv_research_report = "نتیجه قابل استفاده‌ای از سرویس جست‌وجو دریافت نشد."
+                except Exception as exc:
+                    show_error("جست‌وجوی اینترنتی در دسترس نبود", exc)
+        for i, item in enumerate(st.session_state.get("adv_research_results", []), 1):
+            st.markdown(f"{i}. **[{item['title']}]({item['url']})**")
+            if item.get("snippet"):
+                st.caption(item["snippet"])
+        if st.session_state.get("adv_research_report"):
+            st.markdown("#### گزارش تحقیق")
+            st.markdown(st.session_state.adv_research_report)
+            st.download_button("⬇️ دریافت گزارش تحقیق", st.session_state.adv_research_report, "vardast_research_report.md", mime="text/markdown", key="adv_research_download")
+
+    # 4) AI council: multiple viewpoints from the configured model
+    with tabs[3]:
+        st.subheader("🧠 شورای هوش مصنوعی")
+        st.caption("سه تحلیل مستقل با نقش‌های متفاوت از مدل تنظیم‌شده فعلی، سپس یک جمع‌بندی نهایی؛ این بخش به‌معنای اتصال به سه ارائه‌دهنده مستقل نیست.")
+        council_question = st.text_area("موضوع یا تصمیم مورد بررسی", height=120, key="adv_council_question")
+        if st.button("🏛️ تشکیل جلسه شورا", type="primary", key="adv_council_run", use_container_width=True):
+            if not council_question.strip():
+                st.warning("موضوع جلسه را بنویس.")
+            else:
+                roles = [
+                    ("تحلیلگر فنی", "از دید فنی، امکان‌پذیری، پیچیدگی و ریسک‌ها را بررسی کن."),
+                    ("تحلیلگر منتقد", "فرض‌ها را به چالش بکش، ضعف‌ها و پیامدهای ناخواسته را پیدا کن."),
+                    ("طراح راه‌حل", "راه‌حل‌های عملی، مرحله‌ای و اولویت‌بندی‌شده پیشنهاد بده."),
+                ]
+                try:
+                    opinions = []
+                    progress = st.progress(0, text="شروع جلسه شورا...")
+                    for idx, (role, instruction) in enumerate(roles):
+                        opinions.append((role, advanced_ai(f"نقش تو: {role}. {instruction}\nموضوع:\n{council_question}", 0.35, 1300)))
+                        progress.progress((idx + 1) / 4, text=f"دریافت دیدگاه {idx+1} از 3")
+                    combined = "\n\n".join(f"### {role}\n{opinion}" for role, opinion in opinions)
+                    final = advanced_ai("دیدگاه‌های زیر را مقایسه کن، موارد توافق و اختلاف را مشخص کن و توصیه نهایی متعادل بده. ادعا نکن چند مدل مستقل استفاده شده است.\n\n" + combined, 0.2, 2200)
+                    st.session_state.adv_council_opinions = opinions
+                    st.session_state.adv_council_final = final
+                    progress.progress(1.0, text="جلسه شورا تکمیل شد.")
+                except Exception as exc:
+                    show_error("اجرای شورای هوش مصنوعی ناموفق بود", exc)
+        for role, opinion in st.session_state.get("adv_council_opinions", []):
+            with st.expander(role):
+                st.markdown(opinion)
+        if st.session_state.get("adv_council_final"):
+            st.markdown("### جمع‌بندی شورا")
+            st.markdown(st.session_state.adv_council_final)
+            st.download_button("⬇️ دریافت صورت‌جلسه", st.session_state.adv_council_final, "vardast_ai_council.md", mime="text/markdown", key="adv_council_download")
+
+    # 5) Website builder
+    with tabs[4]:
+        st.subheader("🖥️ سایت‌ساز هوشمند")
+        site_name = st.text_input("نام سایت یا پروژه", key="adv_site_name")
+        site_purpose = st.text_area("سایت چه کاری انجام دهد؟", height=110, key="adv_site_purpose")
+        site_style = st.selectbox("سبک طراحی", ["مدرن و مینیمال", "شرکتی", "آموزشی", "فروشگاهی نمایشی", "شخصی و نمونه‌کار"], key="adv_site_style")
+        site_sections = st.text_input("بخش‌های موردنیاز", value="صفحه اصلی، درباره ما، خدمات، تماس", key="adv_site_sections")
+        if st.button("✨ ساخت صفحه وب", type="primary", key="adv_site_run", use_container_width=True):
+            if not site_purpose.strip():
+                st.warning("کارکرد سایت را توضیح بده.")
+            else:
+                prompt = f"یک فایل کامل و مستقل HTML5 بساز که CSS و JavaScript لازم داخل خودش باشد. سایت فارسی و راست‌چین، واکنش‌گرا و قابل اجرا با بازکردن فایل باشد. نام: {site_name}. هدف: {site_purpose}. سبک: {site_style}. بخش‌ها: {site_sections}. از سرویس خارجی یا کلید API استفاده نکن. فرم‌ها را فقط نمایشی معرفی کن و ادعای ارسال واقعی داده نداشته باش. فقط کد HTML را در یک بلوک html بده."
+                try:
+                    with st.spinner("در حال طراحی و تولید سایت..."):
+                        raw = advanced_ai(prompt, 0.45, 3800)
+                    match = re.search(r"```(?:html)?\s*(.*?)```", raw, flags=re.I | re.S)
+                    html_code = match.group(1).strip() if match else raw.strip()
+                    st.session_state.adv_site_html = html_code
+                except Exception as exc:
+                    show_error("ساخت سایت ناموفق بود", exc)
+        if st.session_state.get("adv_site_html"):
+            st.code(st.session_state.adv_site_html[:14000], language="html")
+            st.download_button("⬇️ دریافت فایل سایت HTML", st.session_state.adv_site_html, "vardast_website.html", mime="text/html", key="adv_site_download", use_container_width=True)
+            st.caption("برای مشاهده، فایل را در مرورگر باز کن. برای انتشار عمومی به دامنه و میزبانی وب نیاز است.")
+
+    # 6) File analyzer
+    with tabs[5]:
+        st.subheader("📂 تحلیلگر حرفه‌ای فایل")
+        st.caption("نسخه فعلی متن PDF، TXT، MD، DOCX و XLSX را استخراج می‌کند؛ برای تصویر از مدل بینایی تنظیم‌شده استفاده می‌شود.")
+        file_obj = st.file_uploader("انتخاب فایل", type=["pdf", "txt", "md", "docx", "xlsx", "png", "jpg", "jpeg", "webp"], key="adv_analyzer_upload")
+        file_question = st.text_area("از ور دست چه می‌خواهی؟", height=90, key="adv_file_question", placeholder="خلاصه کن، نکات مهم را استخراج کن، جدول‌ها را تحلیل کن...")
+        if file_obj:
+            st.caption(f"فایل انتخاب‌شده: {file_obj.name} · {len(file_obj.getvalue()):,} بایت")
+            if st.button("🔎 تحلیل فایل", type="primary", key="adv_file_run", use_container_width=True):
+                try:
+                    if file_obj.name.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+                        result_text = ask_ai(file_question or "این تصویر را با دقت تحلیل کن.", uploaded_image=file_obj)
+                    elif file_obj.name.lower().endswith(".pdf"):
+                        extracted = extract_pdf_text(file_obj)
+                        result_text = advanced_ai(f"درخواست: {file_question or 'این سند را خلاصه و نکات مهم را استخراج کن.'}\nمحتوا:\n{extracted}", 0.2, 2800)
+                    elif file_obj.name.lower().endswith((".txt", ".md")):
+                        extracted = extract_text_file(file_obj)
+                        result_text = advanced_ai(f"درخواست: {file_question or 'این سند را خلاصه و نکات مهم را استخراج کن.'}\nمحتوا:\n{extracted}", 0.2, 2800)
+                    else:
+                        extracted = extract_office_text(file_obj)
+                        if not extracted.strip():
+                            raise ValueError("متن قابل استخراجی در فایل پیدا نشد.")
+                        result_text = advanced_ai(f"درخواست: {file_question or 'این فایل را تحلیل کن.'}\nمحتوا:\n{extracted}", 0.2, 2800)
+                    st.session_state.adv_file_result = result_text
+                except Exception as exc:
+                    show_error("تحلیل فایل ناموفق بود", exc)
+        if st.session_state.get("adv_file_result"):
+            st.markdown(st.session_state.adv_file_result)
+            st.download_button("⬇️ دریافت گزارش فایل", st.session_state.adv_file_result, "vardast_file_analysis.md", mime="text/markdown", key="adv_file_download")
+
+    # 7) Safe virtual lab
+    with tabs[6]:
+        st.subheader("🔬 آزمایشگاه مجازی آموزشی")
+        st.caption("محاسبه‌گرها و شبیه‌سازی‌های ساده و ایمن برای یادگیری مفاهیم علمی.")
+        lab = st.selectbox("انتخاب آزمایش", ["قانون اهم", "سرعت متوسط", "چگالی"], key="adv_lab_type")
+        if lab == "قانون اهم":
+            c1, c2 = st.columns(2)
+            voltage = c1.number_input("ولتاژ (ولت)", min_value=0.0, max_value=1000.0, value=12.0, key="adv_lab_voltage")
+            resistance = c2.number_input("مقاومت (اهم)", min_value=0.1, max_value=100000.0, value=6.0, key="adv_lab_resistance")
+            if st.button("محاسبه جریان", key="adv_lab_ohm"):
+                current = voltage / resistance
+                st.metric("شدت جریان", f"{current:.3f} آمپر")
+                st.write("این محاسبه بر اساس رابطه جریان = ولتاژ ÷ مقاومت انجام شد.")
+        elif lab == "سرعت متوسط":
+            c1, c2 = st.columns(2)
+            distance = c1.number_input("مسافت (متر)", min_value=0.0, value=100.0, key="adv_lab_distance")
+            seconds = c2.number_input("زمان (ثانیه)", min_value=0.1, value=20.0, key="adv_lab_seconds")
+            if st.button("محاسبه سرعت", key="adv_lab_speed"):
+                st.metric("سرعت متوسط", f"{distance / seconds:.2f} متر بر ثانیه")
         else:
-            st.info("برای شروع، روی «＋ گفتگوی جدید» بزن.")
-        st.stop()
+            c1, c2 = st.columns(2)
+            mass = c1.number_input("جرم (کیلوگرم)", min_value=0.0, value=2.0, key="adv_lab_mass")
+            volume = c2.number_input("حجم (متر مکعب)", min_value=0.0001, value=0.5, key="adv_lab_volume")
+            if st.button("محاسبه چگالی", key="adv_lab_density"):
+                st.metric("چگالی", f"{mass / volume:.3f} کیلوگرم بر متر مکعب")
+        lab_question = st.text_input("توضیح مفهومی این آزمایش را می‌خواهی؟", key="adv_lab_question")
+        if st.button("توضیح با معلم هوشمند", key="adv_lab_explain") and lab_question.strip():
+            try:
+                st.markdown(advanced_ai("مفهوم علمی را برای دانش‌آموز به زبان ساده و مرحله‌ای توضیح بده: " + lab_question, 0.25, 1000))
+            except Exception as exc:
+                show_error("توضیح آزمایش ناموفق بود", exc)
 
-    if not st.session_state.chat_loaded:
-        load_messages(st.session_state.active_chat)
-
-    left, right = st.columns([4, 1])
-    with left:
-        st.subheader("💬 گفتگو با ور دست")
-        st.caption("پرسش، فایل، تصویر، صدا و ابزارهای کمکی در دسترس‌اند.")
-    with right:
-        render_export_panel()
-
-    if st.session_state.messages:
-        render_stats()
-        x, y = st.columns([1, 5])
-        with x:
-            if st.button("🌿 ساخت شاخه گفتگو", use_container_width=True):
-                create_branch()
-        with y:
-            if st.button("🔄 تولید دوباره آخرین پاسخ", use_container_width=True):
-                regenerate_answer()
-
-    render_chat_history()
-    uploaded, extra_text = render_file_panel()
-    render_voice_panel()
-    render_image_studio()
-    render_presentation_studio()
-
-    prompt = st.chat_input("پیامت را برای ور دست بنویس...")
-    if prompt:
-        library_context = knowledge_context_for_query(prompt)
-        combined_context = "\n\n---\nمنابع کتابخانه دانش:\n" + library_context if library_context else ""
-        handle_user_prompt(prompt, uploaded, (extra_text or "") + combined_context)
-        safe_rerun()
-
-    st.markdown("---")
-    st.markdown(
-        f"<div class='small-muted' style='text-align:center'>⚡ {APP_NAME} · ساخته‌شده توسط {CREATOR}</div>",
-        unsafe_allow_html=True,
-    )
-
-
-if __name__ == "__main__":
-    main()
+    # 8) Workflow automation planner (no arbitrary code execution)
+    with tabs[7]:
+        st.subheader("⚙️ اتوماسیون هوشمند کارها")
+        st.caption("طراحی گردش‌کار، چک‌لیست و الگوی خودکارسازی. این نسخه برنامه‌ها یا فایل‌های دستگاه را خودکار اجرا نمی‌کند.")
+        workflow_goal = st.text_area("چه کاری را می‌خواهی ساده یا خودکار کنی؟", height=110, key="adv_auto_goal")
+        workflow_tools = st.text_input("ابزارهای در دسترس (اختیاری)", key="adv_auto_tools", placeholder="مثلاً Gmail، Google Sheets، فایل‌های Excel")
+        workflow_frequency = st.selectbox("تکرار کار", ["یک‌بار", "روزانه", "هفتگی", "ماهانه", "هنگام وقوع یک رویداد"], key="adv_auto_frequency")
+        if st.button("🪄 طراحی گردش‌کار", type="primary", key="adv_auto_run", use_cont
