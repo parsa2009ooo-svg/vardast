@@ -12,6 +12,9 @@ Environment variables:
     GROQ_API_KEY
     GROQ_MODEL
     GROQ_VISION_MODEL
+    GEMINI_API_KEY (optional: Gemini image generation/editing and visual PDF/image analysis)
+    GEMINI_IMAGE_MODEL (optional)
+    GEMINI_DOC_MODEL (optional)
     SUPABASE_URL
     SUPABASE_ANON_KEY
     # No paid image API key required; free public image endpoint is used.
@@ -45,6 +48,7 @@ from supabase import Client, create_client
 from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
+from pptx.enum.shapes import MSO_SHAPE
 from pptx.util import Inches, Pt
 
 
@@ -60,7 +64,7 @@ st.set_page_config(
 )
 
 APP_NAME = "ور دست"
-APP_VERSION = "Pro 2.1"
+APP_VERSION = "Ultimate Studio 3.0"
 CREATOR = "سید محمد پارسا حسینی"
 MAX_PDF_BYTES = 30 * 1024 * 1024
 MAX_TEXT_BYTES = 20 * 1024 * 1024
@@ -81,6 +85,9 @@ HTTP.mount("http://", HTTPAdapter(max_retries=_http_retry, pool_connections=4, p
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
 GROQ_VISION_MODEL = os.getenv("GROQ_VISION_MODEL", "").strip()
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+GEMINI_IMAGE_MODEL = os.getenv("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image").strip()
+GEMINI_DOC_MODEL = os.getenv("GEMINI_DOC_MODEL", "gemini-3.8-flash").strip()
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
 SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "").strip()
 
@@ -817,7 +824,7 @@ def _request_generated_image(full_prompt: str, width: int, height: int) -> bytes
     last_error = "سرویس تصویرسازی رایگان فعلاً پاسخ معتبر نداد."
     for attempt in range(1):
         try:
-            response = requests.get(
+            response = HTTP.get(
                 url, timeout=(7, 42),
                 headers={"User-Agent": "Vardast-ImageStudio/2.1"},
             )
@@ -830,34 +837,87 @@ def _request_generated_image(full_prompt: str, width: int, height: int) -> bytes
     raise RuntimeError(last_error + " برای جلوگیری از انتظار طولانی، درخواست خودکار تکرار نشد؛ کمی بعد دوباره امتحان کن.")
 
 
-def generate_image(prompt: str, style: str, size: str, negative: str = "", provider: str = "Pollinations", variation: str = "") -> bytes:
-    """Generate an image through the free public endpoint, with prompt and result caching."""
-    if not prompt.strip():
+def _gemini_client():
+    """Create the optional Google GenAI client only when the user configured a key."""
+    if not GEMINI_API_KEY:
+        raise RuntimeError("برای فعال‌کردن تصویرسازی Gemini، متغیر GEMINI_API_KEY را در Render اضافه کن.")
+    try:
+        from google import genai
+    except Exception as exc:
+        raise RuntimeError("بسته google-genai نصب نیست؛ requirements.txt را به‌روزرسانی و Deploy کن.") from exc
+    return genai.Client(api_key=GEMINI_API_KEY)
+
+
+def _gemini_image(prompt: str, reference_image: Any = None) -> bytes:
+    """Generate or edit an image with Gemini Nano Banana through the Interactions API."""
+    client = _gemini_client()
+    if reference_image is None:
+        interaction = client.interactions.create(model=GEMINI_IMAGE_MODEL, input=prompt)
+    else:
+        raw = reference_image.getvalue()
+        if len(raw) > 15 * 1024 * 1024:
+            raise ValueError("تصویر مرجع بیش از ۱۵ مگابایت است.")
+        mime = getattr(reference_image, "type", None) or "image/jpeg"
+        payload = [
+            {"type": "text", "text": prompt + " Edit the supplied reference image according to the instruction while preserving its main subject unless asked otherwise."},
+            {"type": "image", "data": base64.b64encode(raw).decode("ascii"), "mime_type": mime},
+        ]
+        interaction = client.interactions.create(model=GEMINI_IMAGE_MODEL, input=payload)
+    output = getattr(interaction, "output_image", None)
+    image_data = getattr(output, "data", None) if output is not None else None
+    if not image_data:
+        # Some SDK responses expose image parts in the output list instead.
+        for part in (getattr(interaction, "output", None) or []):
+            candidate = getattr(part, "data", None)
+            if candidate:
+                image_data = candidate
+                break
+    if not image_data:
+        raise RuntimeError("Gemini پاسخی شامل تصویر برنگرداند؛ وضعیت سهمیه و مدل را بررسی کن.")
+    if isinstance(image_data, bytes):
+        raw_image = image_data
+    else:
+        raw_image = base64.b64decode(str(image_data))
+    if len(raw_image) < 1000:
+        raise RuntimeError("خروجی تصویری Gemini معتبر یا کامل نبود.")
+    try:
+        from PIL import Image
+        image = Image.open(io.BytesIO(raw_image)).convert("RGB")
+        image.thumbnail((1500, 1500))
+        output_buffer = io.BytesIO()
+        image.save(output_buffer, format="JPEG", quality=86, optimize=True)
+        return output_buffer.getvalue()
+    except Exception:
+        return raw_image
+
+
+def generate_image(prompt: str, style: str, size: str, negative: str = "", provider: str = "خودکار", variation: str = "", reference_image: Any = None) -> bytes:
+    """Generate/edit an image. Gemini is used when configured; public free endpoint is fallback."""
+    if not prompt or not prompt.strip():
         raise ValueError("توضیح تصویر خالی است.")
     if style not in IMAGE_STYLES:
         style = "واقع‌گرایانه"
     translated = improve_image_prompt(prompt.strip())
+    dimensions = {"مربع": (1024, 1024), "عمودی": (768, 1024), "افقی": (1024, 768)}
+    width, height = dimensions.get(size, dimensions["مربع"])
     full_prompt = (
         f"Create a polished visual. Subject: {translated}. "
         f"Visual style: {IMAGE_STYLES[style]}. Professional art direction, clear focal point, "
-        "balanced composition, refined details, high quality. "
+        "balanced composition, refined details, strong visual hierarchy, high quality. "
         + (f"Distinct variation direction: {variation}. " if variation else "")
-        + "Do not include text, letters, logos, watermarks, labels, or captions."
+        + f"Compose for {size} aspect ratio. Do not include text, letters, logos, watermarks, labels, or captions."
     )
     if negative.strip():
         full_prompt += " Avoid: " + negative.strip()[:500]
-    dimensions = {"مربع": (1024, 1024), "عمودی": (768, 1024), "افقی": (1024, 768)}
-    width, height = dimensions.get(size, dimensions["مربع"])
-    raw_image = _request_generated_image(full_prompt, width, height)
-    try:
-        from PIL import Image
-        image = Image.open(io.BytesIO(raw_image)).convert("RGB")
-        image.thumbnail((1600, 1600))
-        optimized = io.BytesIO()
-        image.save(optimized, format="JPEG", quality=88, optimize=True)
-        return optimized.getvalue()
-    except Exception:
-        return raw_image
+
+    wants_gemini = provider in ("Gemini", "هوش مصنوعی Gemini", "خودکار", "خودکار (Gemini در صورت فعال بودن)")
+    if wants_gemini and GEMINI_API_KEY:
+        return _gemini_image(full_prompt, reference_image=reference_image)
+    if provider == "Gemini" and not GEMINI_API_KEY:
+        raise RuntimeError("کلید GEMINI_API_KEY در Render تنظیم نشده است. یا حالت رایگان عمومی را انتخاب کن.")
+    if reference_image is not None:
+        raise RuntimeError("ویرایش تصویر با تصویر مرجع به Gemini نیاز دارد؛ کلید GEMINI_API_KEY را فعال کن.")
+    return _request_generated_image(full_prompt, width, height)
 
 
 def save_image_record(prompt: str, style: str, size: str) -> None:
@@ -1079,7 +1139,7 @@ def render_sidebar() -> None:
         st.markdown("### 🧭 بخش‌های ور دست")
         st.radio(
             "انتخاب بخش",
-            ["گفتگو", "🎙️ استودیوی صوت هوشمند", "🎓 آکادمی ور دست", "📚 کتابخانه دانش", "🧰 ابزارهای پیشرفته", "🧩 دستیارهای کاربردی", "🚀 مرکز ۳۵۵ ابزار", "₿ آزمایشگاه رمزارز", "⚙️ تنظیمات و سلامت سیستم"],
+            ["گفتگو", "📁 مرکز فایل و تحلیل", "🎨 استودیوی تصویرسازی", "📽️ استودیوی پاورپوینت", "🎙️ استودیوی صوت هوشمند", "🎓 آکادمی ور دست", "📚 کتابخانه دانش", "🧰 ابزارهای پیشرفته", "🧩 دستیارهای کاربردی", "🚀 مرکز ۳۵۵ ابزار", "₿ آزمایشگاه رمزارز", "⚙️ تنظیمات و سلامت سیستم"],
             key="app_section",
             label_visibility="collapsed",
         )
@@ -1431,45 +1491,68 @@ def render_audio_studio() -> None:
 
 
 def render_image_studio() -> None:
-    with st.expander("🎨 استودیوی پیشرفته تصویرسازی", expanded=False):
-        prompt = st.text_area("توضیح تصویر", key="image_prompt", height=100, placeholder="مثلاً یک شهر آینده‌نگر در دل کویر...")
-        c1, c2 = st.columns(2)
+    st.markdown("## 🎨 استودیوی تصویرسازی ور دست")
+    st.caption("ساخت تصویر از توضیح متنی، چند سبک هنری، ویرایش تصویر مرجع در صورت فعال‌بودن Gemini و گالری قابل دانلود.")
+    if GEMINI_API_KEY:
+        st.success(f"موتور Gemini فعال است · مدل: {GEMINI_IMAGE_MODEL}")
+    else:
+        st.info("موتور رایگان عمومی فعال است. برای کیفیت و ویرایش تصویری مبتنی بر Gemini، کلید GEMINI_API_KEY را در Render اضافه کن؛ استفاده از Gemini ممکن است تابع سهمیه و هزینه حساب Google باشد.")
+
+    with st.container(border=True):
+        prompt = st.text_area("توضیح دقیق تصویر", key="image_prompt", height=130,
+                              placeholder="سوژه، محیط، نور، زاویه دوربین، ترکیب‌بندی و حس تصویر را توضیح بده...")
+        c1, c2, c3 = st.columns(3)
         with c1:
-            st.session_state.image_style = st.selectbox("سبک تصویر", list(IMAGE_STYLES))
-            st.session_state.image_size = st.selectbox("ابعاد", ["مربع", "عمودی", "افقی"])
+            style = st.selectbox("سبک تصویر", list(IMAGE_STYLES), key="image_style_select")
+            size = st.selectbox("ابعاد تصویر", ["مربع", "عمودی", "افقی"], index=2, key="image_size_select")
         with c2:
-            st.session_state.image_count = st.selectbox("تعداد تصویر", [1, 2, 3], index=0)
-            st.session_state.negative_prompt = st.text_input("موارد ناخواسته (اختیاری)", placeholder="مثلاً متن ناخوانا، تاری...")
-        if st.button("✨ ساخت تصویر", use_container_width=True):
+            count = st.selectbox("تعداد خروجی", [1, 2, 3], index=0, key="image_count_select")
+            provider_options = ["خودکار", "رایگان عمومی"] + (["Gemini"] if GEMINI_API_KEY else [])
+            provider = st.selectbox("موتور تصویرسازی", provider_options, key="image_provider_select")
+        with c3:
+            negative = st.text_input("موارد ناخواسته", key="image_negative_select", placeholder="تاری، نوشته، لوگو...")
+            reference = st.file_uploader("تصویر مرجع برای ویرایش (اختیاری)", type=["png", "jpg", "jpeg", "webp"], key="image_reference_upload")
+        if reference is not None:
+            st.image(reference.getvalue(), caption="تصویر مرجع", width=260)
+            if not GEMINI_API_KEY:
+                st.warning("ویرایش تصویر مرجع نیازمند فعال‌بودن Gemini است.")
+        if st.button("✨ ساخت تصویر", type="primary", use_container_width=True, key="image_studio_generate"):
             if not prompt.strip():
-                st.warning("ابتدا توضیح تصویر را بنویس.")
+                st.warning("توضیح تصویر را بنویس.")
+            elif reference is not None and not GEMINI_API_KEY:
+                st.error("برای ویرایش تصویر مرجع باید GEMINI_API_KEY را در Render اضافه کنی.")
             else:
-                for number in range(int(st.session_state.image_count)):
+                progress = st.progress(0.0, text="آماده‌سازی تصویرسازی...")
+                for number in range(int(count)):
                     try:
-                        with st.spinner(f"در حال ساخت تصویر {number + 1} از {st.session_state.image_count}..."):
-                            data = generate_image(
-                                prompt, st.session_state.image_style, st.session_state.image_size,
-                                st.session_state.negative_prompt, variation=f"variation {number + 1}; create a different camera angle and composition"
-                            )
-                        item = {"data": data, "prompt": prompt.strip(), "style": st.session_state.image_style}
+                        progress.progress(number / int(count), text=f"در حال ساخت تصویر {number + 1} از {count}...")
+                        variation = f"unique composition variation {number + 1}; do not repeat previous framing"
+                        data = generate_image(prompt, style, size, negative, provider=provider,
+                                              variation=variation if count > 1 else "",
+                                              reference_image=reference)
+                        item = {"data": data, "prompt": prompt.strip(), "style": style,
+                                "provider": provider, "created_at": datetime.now().isoformat(timespec="seconds")}
                         st.session_state.image_gallery.insert(0, item)
-                        st.session_state.image_gallery = st.session_state.image_gallery[:8]
+                        st.session_state.image_gallery = st.session_state.image_gallery[:6]
                         st.session_state.last_image = data
                         st.session_state.last_image_prompt = prompt.strip()
-                        save_image_record(prompt, st.session_state.image_style, st.session_state.image_size)
+                        save_image_record(prompt, style, size)
                     except Exception as exc:
                         show_error(f"ساخت تصویر شماره {number + 1} ناموفق بود", exc)
-        if st.session_state.image_gallery:
-            st.markdown("### 🖼 گالری تصاویر همین نشست")
-            for idx, item in enumerate(st.session_state.image_gallery[:12]):
-                st.image(item["data"], caption=f"{item['prompt'][:100]} · {item['style']}", use_container_width=True)
-                st.download_button(
-                    "دانلود تصویر",
-                    data=item["data"],
-                    file_name=f"vardast_image_{idx + 1}.png",
-                    mime="image/jpeg",
-                    key=f"download_image_{idx}",
-                )
+                progress.progress(1.0, text="پردازش درخواست پایان یافت")
+
+    gallery = st.session_state.get("image_gallery", [])
+    if gallery:
+        st.markdown("### 🖼️ گالری تصاویر")
+        for idx, item in enumerate(gallery[:6]):
+            with st.container(border=True):
+                st.image(item["data"], caption=f"{item.get('prompt', '')[:110]} · {item.get('style', '')}", use_container_width=True)
+                st.caption(f"موتور: {item.get('provider', 'عمومی')} · {item.get('created_at', 'این نشست')}")
+                st.download_button("⬇️ دانلود تصویر", data=item["data"],
+                                   file_name=f"vardast_image_{idx + 1}.jpg", mime="image/jpeg",
+                                   key=f"download_image_studio_{idx}")
+    else:
+        st.info("هنوز تصویری در گالری این نشست وجود ندارد.")
 
 
 # ============================================================
@@ -1564,92 +1647,150 @@ def create_presentation_outline(source_text: str, title: str, audience: str,
 
 def build_pptx(data: dict[str, Any], theme: str, author: str,
                image_bytes: Optional[dict[int, bytes]] = None) -> bytes:
+    """Build an editable 16:9 deck with consistent visual hierarchy, cards, imagery and notes."""
     prs = Presentation()
     prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
     prs.core_properties.title = data.get("title", "ارائه ور دست")
     prs.core_properties.author = author or CREATOR
     prs.core_properties.subject = "ساخته‌شده با استودیوی ارائه ور دست"
+    prs.core_properties.keywords = "Vardast, presentation, Persian, education"
     palettes = {
-        "سرمه‌ای رسمی": ((18, 35, 65), (236, 242, 250), (93, 164, 230)),
-        "سبز آموزشی": ((20, 57, 48), (241, 247, 241), (117, 190, 145)),
-        "بنفش مدرن": ((47, 35, 75), (247, 243, 252), (183, 145, 230)),
-        "روشن مینیمال": ((245, 247, 251), (34, 43, 58), (48, 112, 190)),
+        "سرمه‌ای رسمی": ((13, 25, 45), (240, 244, 250), (76, 169, 220), (26, 43, 69)),
+        "سبز آموزشی": ((13, 39, 34), (242, 248, 242), (104, 190, 145), (27, 62, 52)),
+        "بنفش مدرن": ((34, 24, 57), (248, 244, 252), (185, 143, 235), (57, 43, 82)),
+        "روشن مینیمال": ((246, 248, 251), (34, 43, 58), (42, 119, 190), (255, 255, 255)),
     }
-    bg, fg, accent = palettes.get(theme, palettes["سرمه‌ای رسمی"])
+    bg, fg, accent, card = palettes.get(theme, palettes["سرمه‌ای رسمی"])
+    white = (255, 255, 255)
 
-    def set_bg(slide, color):
-        fill = slide.background.fill
-        fill.solid()
-        fill.fore_color.rgb = RGBColor(*color)
+    def fill_shape(slide, shape_type, x, y, w, h, color, line_color=None):
+        shape = slide.shapes.add_shape(shape_type, Inches(x), Inches(y), Inches(w), Inches(h))
+        shape.fill.solid()
+        shape.fill.fore_color.rgb = RGBColor(*color)
+        if line_color:
+            shape.line.color.rgb = RGBColor(*line_color)
+        else:
+            shape.line.fill.background()
+        return shape
 
-    def add_text(slide, text, x, y, w, h, size, color, bold=False, align=PP_ALIGN.RIGHT):
-        box = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
-        tf = box.text_frame
+    def add_text(slide, text, x, y, w, h, size, color, bold=False,
+                 align=PP_ALIGN.RIGHT, font_name="Vazirmatn"):
+        shape = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
+        tf = shape.text_frame
         tf.clear()
         tf.word_wrap = True
-        tf.margin_left = Inches(.12)
-        tf.margin_right = Inches(.12)
-        tf.margin_top = Inches(.06)
-        tf.margin_bottom = Inches(.06)
+        tf.margin_left = Inches(.16)
+        tf.margin_right = Inches(.16)
+        tf.margin_top = Inches(.08)
+        tf.margin_bottom = Inches(.08)
         tf.vertical_anchor = MSO_ANCHOR.MIDDLE
-        for i, line in enumerate(str(text).split("\n")):
+        lines = str(text or "").split("\n")
+        for i, line in enumerate(lines):
             para = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
             para.text = line
             para.alignment = align
-            para.font.name = "Vazirmatn"
+            try:
+                para._p.get_or_add_pPr().set("rtl", "1")
+            except Exception:
+                pass
+            para.font.name = font_name
             para.font.size = Pt(size)
             para.font.bold = bold
             para.font.color.rgb = RGBColor(*color)
-        return box
+        return shape
 
+    # Cover slide
     slide = prs.slides.add_slide(prs.slide_layouts[6])
-    set_bg(slide, bg)
-    band = slide.shapes.add_shape(1, Inches(0), Inches(6.95), Inches(13.333), Inches(.55))
-    band.fill.solid()
-    band.fill.fore_color.rgb = RGBColor(*accent)
-    band.line.fill.background()
-    add_text(slide, data["title"], .8, 2.0, 11.7, 1.4, 34, fg, True)
-    add_text(slide, data.get("subtitle", ""), 1.0, 3.45, 11.3, .8, 19, fg)
-    add_text(slide, author or CREATOR, 1.0, 5.85, 11.3, .45, 12, fg)
+    set_fill = slide.background.fill
+    set_fill.solid()
+    set_fill.fore_color.rgb = RGBColor(*bg)
+    fill_shape(slide, MSO_SHAPE.RECTANGLE, 0, 0, .22, 7.5, accent)
+    fill_shape(slide, MSO_SHAPE.OVAL, 9.8, .15, 3.2, 3.2, card)
+    fill_shape(slide, MSO_SHAPE.OVAL, 10.85, 4.8, 1.8, 1.8, accent)
+    add_text(slide, "V A R D A S T  /  PRESENTATION", .9, .65, 7.0, .35, 10, accent, True, PP_ALIGN.LEFT)
+    add_text(slide, data.get("title", "ارائه ور دست"), .85, 2.0, 10.9, 1.45, 34, fg, True)
+    add_text(slide, data.get("subtitle", "ارائه‌ای ساختاریافته و قابل ویرایش"), .95, 3.55, 10.4, .75, 19, fg)
+    add_text(slide, author or CREATOR, .95, 5.85, 9.5, .45, 12, accent)
+    add_text(slide, datetime.now().strftime("%Y-%m-%d"), .95, 6.55, 3.0, .3, 9, fg, False, PP_ALIGN.LEFT)
 
-    for index, item in enumerate(data["slides"], start=1):
+    slides = data.get("slides", [])
+    for index, item in enumerate(slides, start=1):
         slide = prs.slides.add_slide(prs.slide_layouts[6])
-        set_bg(slide, bg)
-        strip = slide.shapes.add_shape(1, Inches(0), Inches(0), Inches(13.333), Inches(.18))
-        strip.fill.solid()
-        strip.fill.fore_color.rgb = RGBColor(*accent)
-        strip.line.fill.background()
-        add_text(slide, item["title"], .65, .42, 12.0, .8, 25, fg, True)
-        bullets = item.get("bullets", [])
-        body = "\n".join("•  " + str(b) for b in bullets)
-        text_w = 7.3 if index in (image_bytes or {}) else 11.8
-        add_text(slide, body, .75, 1.55, text_w, 4.9, 19, fg)
-        if image_bytes and index in image_bytes:
+        slide.background.fill.solid()
+        slide.background.fill.fore_color.rgb = RGBColor(*bg)
+        fill_shape(slide, MSO_SHAPE.RECTANGLE, 0, 0, 13.333, .16, accent)
+        add_text(slide, f"{index:02d}  /  {len(slides):02d}", .55, .35, 1.2, .3, 9, accent, True, PP_ALIGN.LEFT)
+        add_text(slide, item.get("title", ""), .72, .68, 11.95, .82, 25, fg, True)
+        fill_shape(slide, MSO_SHAPE.RECTANGLE, 11.7, 1.52, .78, .045, accent)
+        bullets = item.get("bullets", []) or []
+        has_image = bool(image_bytes and image_bytes.get(index))
+        card_grid = False
+        if has_image:
+            image_on_left = (index % 2 == 0)
+            fill_shape(slide, MSO_SHAPE.ROUNDED_RECTANGLE, .62, 1.78, 6.0, 4.75, card)
+            fill_shape(slide, MSO_SHAPE.ROUNDED_RECTANGLE, 6.9, 1.78, 5.8, 4.75, card)
+            if image_on_left:
+                text_x, text_y, text_w, text_h = 6.98, 2.0, 5.45, 4.3
+                box_x, box_y, box_w, box_h = .92, 2.0, 5.35, 4.3
+            else:
+                text_x, text_y, text_w, text_h = .86, 2.0, 5.55, 4.3
+                box_x, box_y, box_w, box_h = 7.15, 2.0, 5.3, 4.3
             try:
                 image_stream = io.BytesIO(image_bytes[index])
-                try:
-                    from PIL import Image
-                    with Image.open(io.BytesIO(image_bytes[index])) as picture:
-                        image_ratio = picture.width / max(1, picture.height)
-                except Exception:
-                    image_ratio = 1.0
-                box_x, box_y, box_w, box_h = 8.35, 1.7, 4.1, 3.55
-                if image_ratio >= box_w / box_h:
-                    pic_w = box_w
-                    pic_h = box_w / image_ratio
+                from PIL import Image
+                with Image.open(io.BytesIO(image_bytes[index])) as picture:
+                    iw, ih = picture.size
+                ratio = iw / max(1, ih)
+                if ratio >= box_w / box_h:
+                    pw, ph = box_w, box_w / ratio
                 else:
-                    pic_h = box_h
-                    pic_w = box_h * image_ratio
-                pic_x = box_x + (box_w - pic_w) / 2
-                pic_y = box_y + (box_h - pic_h) / 2
-                slide.shapes.add_picture(
-                    image_stream, Inches(pic_x), Inches(pic_y),
-                    width=Inches(pic_w), height=Inches(pic_h)
-                )
+                    ph, pw = box_h, box_h * ratio
+                slide.shapes.add_picture(image_stream, Inches(box_x + (box_w-pw)/2),
+                                         Inches(box_y + (box_h-ph)/2), width=Inches(pw), height=Inches(ph))
             except Exception:
                 pass
-        add_text(slide, f"{index:02d}", .6, 6.85, 1.0, .3, 10, accent, True, PP_ALIGN.LEFT)
-        # Put presenter notes inside PowerPoint itself, not only in a separate TXT.
+        elif index % 3 == 2 and len(bullets) >= 2:
+            # Editorial card-grid layout for visual variety when no image is selected.
+            card_grid = True
+            for bullet_index, bullet in enumerate(bullets[:6]):
+                col = bullet_index % 2
+                row = bullet_index // 2
+                x = .72 + col * 6.12
+                y = 1.9 + row * 1.48
+                fill_shape(slide, MSO_SHAPE.ROUNDED_RECTANGLE, x, y, 5.82, 1.22, card)
+                add_text(slide, f"{bullet_index + 1:02d}", x + .12, y + .12, .62, .32, 10, accent, True, PP_ALIGN.LEFT)
+                add_text(slide, str(bullet), x + .72, y + .12, 4.85, .96,
+                         15 if len(str(bullet)) > 130 else 17, fg, False)
+        else:
+            fill_shape(slide, MSO_SHAPE.ROUNDED_RECTANGLE, .62, 1.78, 12.05, 4.75, card)
+            if index % 3 == 0:
+                fill_shape(slide, MSO_SHAPE.RECTANGLE, .62, 1.78, .16, 4.75, accent)
+            text_x, text_y, text_w, text_h = .95, 2.0, 11.4, 4.3
+
+        # Keep each bullet as its own paragraph for clean spacing and editability.
+        if not card_grid:
+            box = slide.shapes.add_textbox(Inches(text_x), Inches(text_y), Inches(text_w), Inches(text_h))
+            tf = box.text_frame
+            tf.clear()
+            tf.word_wrap = True
+            tf.margin_left = Inches(.18)
+            tf.margin_right = Inches(.18)
+            tf.margin_top = Inches(.16)
+            tf.margin_bottom = Inches(.12)
+            for bullet_index, bullet in enumerate(bullets[:6]):
+                para = tf.paragraphs[0] if bullet_index == 0 else tf.add_paragraph()
+                para.text = "•  " + str(bullet)
+                para.alignment = PP_ALIGN.RIGHT
+                try:
+                    para._p.get_or_add_pPr().set("rtl", "1")
+                except Exception:
+                    pass
+                para.font.name = "Vazirmatn"
+                para.font.size = Pt(18 if len(str(bullet)) < 150 else 15)
+                para.font.color.rgb = RGBColor(*fg)
+                para.space_after = Pt(15)
+        add_text(slide, APP_NAME, .72, 6.83, 4.0, .28, 8, accent, True, PP_ALIGN.LEFT)
+        add_text(slide, f"{index}", 11.85, 6.78, .75, .32, 10, accent, True, PP_ALIGN.RIGHT)
         try:
             slide.notes_slide.notes_text_frame.text = str(item.get("speaker_notes", ""))
         except Exception:
@@ -1657,9 +1798,13 @@ def build_pptx(data: dict[str, Any], theme: str, author: str,
 
     if data.get("sources"):
         slide = prs.slides.add_slide(prs.slide_layouts[6])
-        set_bg(slide, bg)
-        add_text(slide, "منابع", .7, .55, 11.9, .8, 26, fg, True)
-        add_text(slide, "\n".join(f"•  {x}" for x in data["sources"]), .8, 1.6, 11.7, 4.9, 16, fg)
+        slide.background.fill.solid()
+        slide.background.fill.fore_color.rgb = RGBColor(*bg)
+        fill_shape(slide, MSO_SHAPE.RECTANGLE, 0, 0, 13.333, .16, accent)
+        add_text(slide, "منابع و مراجع", .7, .65, 12.0, .8, 26, fg, True)
+        fill_shape(slide, MSO_SHAPE.ROUNDED_RECTANGLE, .62, 1.7, 12.05, 4.9, card)
+        add_text(slide, "\n".join(f"•  {x}" for x in data["sources"][:15]),
+                 .9, 1.95, 11.5, 4.35, 14, fg)
     out = io.BytesIO()
     prs.save(out)
     return out.getvalue()
@@ -1865,212 +2010,352 @@ def build_full_document_brief(source_text: str, progress_callback=None) -> str:
     return "\n\n".join(reports)
 
 def render_presentation_studio() -> None:
-    with st.expander("📽️ استودیوی هوشمند ارائه | پاورپوینت و PDF", expanded=False):
-        st.markdown(
-            "متن مشخص خودت را وارد کن؛ ور دست آن را به یک ارائه منظم تبدیل می‌کند. "
-            "محتوا و یادداشت سخنران قبل از خروجی قابل ویرایش‌اند."
+    st.markdown("## 📽️ استودیوی حرفه‌ای ارائه ور دست")
+    st.caption("از فایل یا متن خام تا ارائه ۱۶:۹ قابل ویرایش، تصاویر اسلاید، یادداشت سخنران و خروجی PowerPoint/PDF.")
+    st.markdown("**گردش‌کار:** منبع را وارد کن ← تمام بخش‌های منبع تحلیل می‌شود ← ساختار اسلایدها را ویرایش کن ← تصاویر را اضافه کن ← خروجی بگیر.")
+
+    source_tab, design_tab = st.tabs(["📚 منبع و محتوا", "🎨 طراحی و تنظیمات"])
+    source = ""
+    with source_tab:
+        uploaded = st.file_uploader(
+            "بارگذاری منبع اصلی", type=["pdf", "txt", "md", "csv", "docx", "pptx", "xlsx"],
+            key="presentation_source_full"
         )
-        source_tab, settings_tab = st.tabs(["📚 متن و محتوا", "🎨 تنظیمات ارائه"])
-        source = ""
-        with source_tab:
-            uploaded = st.file_uploader(
-                "بارگذاری منبع (PDF، TXT یا Markdown)",
-                type=["pdf", "txt", "md", "csv", "docx", "pptx", "xlsx"], key="presentation_source"
-            )
-            if uploaded:
-                try:
-                    file_fingerprint = hashlib.sha256(uploaded.getvalue()).hexdigest()
-                    if st.session_state.get("presentation_source_fingerprint") != file_fingerprint:
-                        with st.spinner("در حال استخراج کامل محتوای فایل..."):
-                            st.session_state.presentation_source_text = extract_uploaded_document(uploaded)
-                        st.session_state.presentation_source_fingerprint = file_fingerprint
-                    source = st.session_state.get("presentation_source_text", "")
-                    st.caption(f"متن کامل استخراج‌شده از فایل: {len(source):,} نویسه")
-                except Exception as exc:
-                    st.error(f"خواندن فایل ناموفق بود: {exc}")
-            manual = st.text_area(
-                "متن دقیق موردنظر برای ارائه",
-                key="presentation_text", height=220,
-                placeholder="فقط متن یا بخشی را وارد کن که می‌خواهی به پاورپوینت تبدیل شود..."
-            )
-            if manual.strip():
-                source = manual.strip()
-            if source.strip():
-                with st.expander("پیش‌نمایش متن منبع"):
-                    st.text(source[:12000] + ("\n... ادامه متن" if len(source) > 12000 else ""))
-
-            st.markdown("#### 🧠 افزودن دانش تکمیلی (اختیاری)")
-            st.caption("این بخش جدا از منبع اصلی تولید می‌شود و فقط پس از بررسی تو به ارائه اضافه خواهد شد.")
-            enrichment_request = st.text_area(
-                "چه چیزی اضافه شود؟", key="presentation_enrichment_request", height=75,
-                placeholder="مثلاً دو مثال ساده و یک توضیح تکمیلی درباره مفاهیم دشوار اضافه کن..."
-            )
-            if st.button("✨ تولید مطلب تکمیلی", key="presentation_enrich_button", use_container_width=True):
-                if len(source.strip()) < 30:
-                    st.warning("ابتدا متن منبع را وارد یا بارگذاری کن.")
-                elif not enrichment_request.strip():
-                    st.warning("درخواست تکمیل مطلب را بنویس.")
-                else:
+        if uploaded is not None:
+            try:
+                fingerprint = hashlib.sha256(uploaded.getvalue()).hexdigest()
+                pdf_gemini_consent = False
+                if uploaded.name.lower().endswith(".pdf") and GEMINI_API_KEY:
+                    pdf_gemini_consent = st.checkbox(
+                        "اگر PDF اسکن‌شده بود، اجازه می‌دهم فایل برای استخراج محتوای دیداری به Gemini ارسال شود.",
+                        key="presentation_pdf_gemini_consent",
+                    )
+                if st.session_state.get("presentation_source_fingerprint") != fingerprint:
                     try:
-                        with st.spinner("در حال آماده‌سازی مطلب تکمیلی..."):
-                            st.session_state.presentation_extra_knowledge = expand_presentation_material(source, enrichment_request)
-                        st.success("مطلب تکمیلی آماده شد؛ می‌توانی آن را ویرایش کنی.")
-                    except Exception as exc:
-                        show_error("تولید مطلب تکمیلی ناموفق بود", exc)
-            extra_knowledge = st.text_area(
-                "مطلب تکمیلی قابل ویرایش", key="presentation_extra_knowledge", height=120,
-                placeholder="متن تکمیلی اینجا قرار می‌گیرد..."
-            )
-
-        with settings_tab:
-            c1, c2 = st.columns(2)
-            with c1:
-                title = st.text_input("عنوان ارائه", key="presentation_title", placeholder="مثلاً جامعه‌شناسی؛ فرهنگ جهانی")
-                audience = st.selectbox(
-                    "مخاطب", ["دانش‌آموزان", "دانشجویان", "جلسه کاری", "عموم مخاطبان"],
-                    key="presentation_audience"
-                )
-                author = st.text_input("نام ارائه‌دهنده", key="presentation_author")
-            with c2:
-                slide_count = st.slider("تعداد اسلایدهای محتوایی", 4, 16, 8, key="presentation_slide_count")
-                theme = st.selectbox(
-                    "قالب طراحی", ["سرمه‌ای رسمی", "سبز آموزشی", "بنفش مدرن", "روشن مینیمال"],
-                    key="presentation_theme"
-                )
-                image_style = st.selectbox(
-                    "سبک تصاویر", ["واقع‌گرایانه", "سه‌بعدی", "تصویرسازی", "مینیمال", "آبرنگ", "سینمایی"],
-                    key="presentation_image_style"
-                )
-            custom_instructions = st.text_area(
-                "دستور اختصاصی برای ساخت ارائه (اختیاری)", key="presentation_custom_instructions", height=90,
-                placeholder="مثلاً متن اسلایدها کوتاه باشد، مثال‌های آموزشی داشته باشد و برای ارائه ۱۰ دقیقه‌ای مناسب باشد..."
-            )
-            add_images = st.checkbox(
-                "فعال‌کردن امکان افزودن تصویر به اسلایدها", value=True,
-                key="presentation_generate_images"
-            )
-            st.caption("تصویرسازی از سرویس عمومی رایگان استفاده می‌کند؛ ممکن است محدودیت سرعت یا دسترسی داشته باشد.")
-
-        source_for_presentation = source.strip()
-        if st.session_state.get("knowledge_context_enabled", True) and source_for_presentation:
-            related_library = knowledge_context_for_query(title or source_for_presentation[:500], limit=2)
-            if related_library:
-                source_for_presentation += "\n\n---\nمنابع تکمیلی از کتابخانه دانش (برای غنی‌سازی، نه جایگزینی متن اصلی):\n" + related_library
-        if extra_knowledge.strip():
-            source_for_presentation += "\n\n---\nبخش تکمیلی جدا از منبع اصلی:\n" + extra_knowledge.strip()
-
-        if st.button("🚀 ساخت ارائه حرفه‌ای", key="build_presentation", use_container_width=True):
-            if len(source_for_presentation.strip()) < 80:
-                st.warning("برای ساخت ارائه دقیق، متن منبع را وارد کن (حداقل ۸۰ نویسه).")
+                        with st.spinner("در حال استخراج و آماده‌سازی تمام محتوای فایل..."):
+                            extracted = extract_uploaded_document(uploaded)
+                    except Exception:
+                        if uploaded.name.lower().endswith(".pdf") and GEMINI_API_KEY and pdf_gemini_consent:
+                            with st.spinner("استخراج متن معمولی کافی نبود؛ Gemini در حال خواندن صفحات PDF است..."):
+                                extracted = analyze_pdf_with_gemini(uploaded.getvalue(), uploaded.name,
+                                                                    "متن کامل قابل استفاده برای ساخت ارائه را با حفظ ترتیب صفحات استخراج کن.")
+                        else:
+                            raise
+                    if not extracted.strip():
+                        raise ValueError("متن قابل استفاده‌ای از فایل استخراج نشد.")
+                    st.session_state.presentation_source_text = extracted
+                    st.session_state.presentation_source_fingerprint = fingerprint
+                    st.session_state.presentation_source_name = uploaded.name
+                source = st.session_state.get("presentation_source_text", "")
+                st.success(f"منبع آماده است: {len(source):,} نویسه · {len(split_document_chunks(source, 9500, 500))} بخش تحلیلی")
+            except Exception as exc:
+                show_error("خواندن منبع ارائه ناموفق بود", exc)
+        source = st.text_area("یا متن مشخصی را برای تبدیل وارد کن", value=source,
+                              key="presentation_text_full", height=240,
+                              placeholder="فقط متن یا بخش موردنظر برای ارائه را وارد کن...")
+        enrichment_request = st.text_area("درخواست تکمیل محتوا (اختیاری)", key="presentation_enrichment_request_full", height=70,
+                                          placeholder="مثلاً یک مثال آموزشی مرتبط اضافه کن؛ منبع اصلی را تغییر نده.")
+        if st.button("🧠 تولید مطلب تکمیلی جداگانه", key="presentation_enrich_full", use_container_width=True):
+            if not source.strip() or not enrichment_request.strip():
+                st.warning("متن منبع و درخواست تکمیلی را وارد کن.")
             else:
                 try:
-                    presentation_progress = st.progress(0.0, text="آماده‌سازی متن...")
-                    with st.spinner("ور دست در حال بررسی همه بخش‌های منبع و طراحی اسلایدهاست..."):
-                        full_brief = build_full_document_brief(
-                            source_for_presentation,
-                            progress_callback=lambda value, label: presentation_progress.progress(value * 0.75, text=label),
-                        )
-                        presentation_progress.progress(0.82, text="طراحی ساختار اسلایدها...")
-                        data = create_presentation_outline(
-                            full_brief, title, audience, slide_count, theme,
-                            custom_instructions=custom_instructions,
-                        )
-                        presentation_progress.progress(1.0, text="ارائه آماده شد")
-                    st.session_state.presentation_data = data
-                    st.session_state.presentation_images = {}
-                    st.success(f"{len(data['slides'])} اسلاید ساخته شد؛ حالا می‌توانی همه را ویرایش کنی.")
+                    with st.spinner("در حال تولید بخش تکمیلی..."):
+                        st.session_state.presentation_extra_knowledge = expand_presentation_material(source, enrichment_request)
+                    st.success("بخش تکمیلی تولید شد؛ می‌توانی آن را ویرایش کنی.")
                 except Exception as exc:
-                    show_error("ساخت ارائه ناموفق بود", exc)
+                    show_error("تولید مطلب تکمیلی ناموفق بود", exc)
+        extra_knowledge = st.text_area("مطلب تکمیلی (کاملاً جدا از منبع اصلی و قابل ویرایش)",
+                                       key="presentation_extra_knowledge", height=110)
 
-        data = st.session_state.get("presentation_data")
-        if data:
-            st.markdown("---")
-            st.markdown(f"### 🧾 ویرایش ارائه: {data.get('title', 'ارائه ور دست')}")
-            edited_title = st.text_input("عنوان اصلی فایل", value=data.get("title", ""), key="pres_main_title")
-            edited_subtitle = st.text_input("زیرعنوان", value=data.get("subtitle", ""), key="pres_main_subtitle")
-            revised = []
-            for i, slide in enumerate(data.get("slides", []), start=1):
-                with st.expander(f"اسلاید {i}: {slide.get('title', '')}", expanded=(i == 1)):
-                    new_title = st.text_input("عنوان اسلاید", value=slide.get("title", ""), key=f"pres_title_{i}")
-                    new_bullets = st.text_area(
-                        "متن روی اسلاید (هر نکته در یک خط)",
-                        value="\n".join(slide.get("bullets", [])), key=f"pres_bullets_{i}", height=110
+    with design_tab:
+        c1, c2 = st.columns(2)
+        with c1:
+            title = st.text_input("عنوان ارائه", key="presentation_title_full", placeholder="عنوان اصلی")
+            audience = st.selectbox("مخاطب", ["دانش‌آموزان", "دانشجویان", "جلسه کاری", "عموم مخاطبان"], key="presentation_audience_full")
+            author = st.text_input("نام ارائه‌دهنده", key="presentation_author_full")
+        with c2:
+            slide_count = st.slider("تعداد اسلایدهای محتوایی", 4, 18, 9, key="presentation_slide_count_full")
+            theme = st.selectbox("قالب بصری", ["سرمه‌ای رسمی", "سبز آموزشی", "بنفش مدرن", "روشن مینیمال"], key="presentation_theme_full")
+            image_style = st.selectbox("سبک تصاویر", ["واقع‌گرایانه", "سه‌بعدی", "تصویرسازی", "مینیمال", "آبرنگ", "سینمایی"], key="presentation_image_style_full")
+        custom_instructions = st.text_area("دستور طراحی اختصاصی", key="presentation_custom_instructions_full", height=90,
+                                            placeholder="مثلاً متن کم، تصویر زیاد، مثال‌های کاربردی و مناسب ارائه ۱۰ دقیقه‌ای...")
+        add_images = st.checkbox("امکان افزودن تصویر به اسلایدها", value=True, key="presentation_generate_images_full")
+        st.caption("برای تولید تصویرهای باکیفیت‌تر می‌توانی Gemini را در تنظیمات Render فعال کنی؛ موتور رایگان عمومی نیز در دسترس است.")
+
+    if st.button("🚀 ساخت ارائه کامل", key="build_presentation_full", type="primary", use_container_width=True):
+        source_for_presentation = source.strip()
+        if extra_knowledge.strip():
+            source_for_presentation += "\n\n--- بخش تکمیلی مستقل ---\n" + extra_knowledge.strip()
+        if len(source_for_presentation) < 80:
+            st.warning("برای ساخت ارائه دقیق، دست‌کم ۸۰ نویسه متن لازم است.")
+        else:
+            try:
+                progress = st.progress(0.0, text="آماده‌سازی منبع...")
+                with st.spinner("تحلیل تمام بخش‌های منبع و طراحی ارائه..."):
+                    brief = build_full_document_brief(
+                        source_for_presentation,
+                        progress_callback=lambda value, label: progress.progress(value * .78, text=label),
                     )
-                    notes = st.text_area(
-                        "متن مخصوص صحبت ارائه‌دهنده", value=slide.get("speaker_notes", ""),
-                        key=f"pres_notes_{i}", height=115
-                    )
-                    image_prompt = st.text_area(
-                        "توضیح تصویر پیشنهادی برای این اسلاید", value=slide.get("image_prompt", ""),
-                        key=f"pres_image_prompt_{i}", height=65
-                    )
-                    revised.append({
-                        **slide, "title": new_title,
-                        "bullets": [x.strip(" •-") for x in new_bullets.splitlines() if x.strip()],
-                        "speaker_notes": notes, "image_prompt": image_prompt,
-                    })
-            data = {**data, "title": edited_title, "subtitle": edited_subtitle, "slides": revised}
+                    progress.progress(.84, text="طراحی اسلایدها و یادداشت سخنران...")
+                    data = create_presentation_outline(brief, title, audience, slide_count, theme,
+                                                       custom_instructions=custom_instructions)
+                st.session_state.presentation_data = data
+                st.session_state.presentation_images = {}
+                st.session_state.presentation_revision = int(st.session_state.get("presentation_revision", 0)) + 1
+                progress.progress(1.0, text="ساختار ارائه آماده شد")
+                st.success(f"ارائه شامل {len(data['slides'])} اسلاید ساخته شد.")
+            except Exception as exc:
+                show_error("ساخت ارائه ناموفق بود", exc)
+
+    data = st.session_state.get("presentation_data")
+    if not data:
+        st.info("بعد از ساخت ارائه، ویرایش اسلایدها و خروجی‌ها در همین صفحه نمایش داده می‌شوند.")
+        return
+
+    revision = st.session_state.get("presentation_revision", 1)
+    st.divider()
+    st.markdown(f"### 🧩 ویرایش ارائه: {data.get('title', 'ارائه ور دست')}")
+    new_title = st.text_input("عنوان نهایی فایل", value=data.get("title", ""), key=f"pres_final_title_{revision}")
+    new_subtitle = st.text_input("زیرعنوان", value=data.get("subtitle", ""), key=f"pres_final_subtitle_{revision}")
+    slide_labels = [f"اسلاید {i}: {slide.get('title', '')}" for i, slide in enumerate(data.get("slides", []), 1)]
+    chosen = st.selectbox("کدام اسلاید را ویرایش می‌کنی؟", range(len(slide_labels)),
+                          format_func=lambda i: slide_labels[i], key=f"pres_selected_slide_{revision}")
+    current = data["slides"][chosen]
+    with st.container(border=True):
+        slide_title = st.text_input("عنوان اسلاید", value=current.get("title", ""), key=f"pres_edit_title_{revision}_{chosen}")
+        bullets_text = st.text_area("نکته‌های روی اسلاید (هر نکته در یک خط)",
+                                    value="\n".join(current.get("bullets", [])), height=130,
+                                    key=f"pres_edit_bullets_{revision}_{chosen}")
+        notes = st.text_area("یادداشت سخنران (متن کامل برای توضیح شفاهی)",
+                              value=current.get("speaker_notes", ""), height=150,
+                              key=f"pres_edit_notes_{revision}_{chosen}")
+        image_prompt = st.text_area("توضیح تصویر پیشنهادی این اسلاید", value=current.get("image_prompt", ""),
+                                    height=80, key=f"pres_edit_image_prompt_{revision}_{chosen}")
+        if st.button("💾 ذخیره تغییرات این اسلاید", key=f"pres_save_slide_{revision}_{chosen}", use_container_width=True):
+            data["title"] = new_title
+            data["subtitle"] = new_subtitle
+            data["slides"][chosen] = {
+                **current, "title": slide_title,
+                "bullets": [x.strip(" •-") for x in bullets_text.splitlines() if x.strip()],
+                "speaker_notes": notes, "image_prompt": image_prompt,
+            }
             st.session_state.presentation_data = data
+            st.success("تغییرات ذخیره شد.")
+            st.rerun()
 
-            if add_images:
-                options = [f"اسلاید {i}: {item.get('title', '')}" for i, item in enumerate(data["slides"], start=1)]
-                selected_labels = st.multiselect(
-                    "تصویر برای کدام اسلایدها ساخته شود؟ (برای کنترل زمان و مصرف، انتخابی است)",
-                    options, default=[], key="presentation_image_selection"
-                )
-                selected_numbers = [options.index(x) + 1 for x in selected_labels]
-                if st.button("🖼️ ساخت تصاویر اسلایدهای انتخاب‌شده", key="presentation_generate_images_button", use_container_width=True):
-                    if not selected_numbers:
-                        st.warning("حداقل یک اسلاید را برای تصویرسازی انتخاب کن.")
+    data["title"] = new_title
+    data["subtitle"] = new_subtitle
+    st.session_state.presentation_data = data
+
+    if add_images:
+        st.markdown("### 🖼️ تصاویر اسلایدها")
+        image_options = [f"اسلاید {i}: {slide.get('title', '')}" for i, slide in enumerate(data["slides"], 1)]
+        selected = st.multiselect("اسلایدهایی که تصویر لازم دارند را انتخاب کن", image_options,
+                                  key=f"pres_image_selection_{revision}")
+        provider_options = ["خودکار", "رایگان عمومی"] + (["Gemini"] if GEMINI_API_KEY else [])
+        image_provider = st.selectbox("موتور تصویرسازی اسلاید", provider_options, key=f"pres_image_provider_{revision}")
+        if st.button("✨ ساخت تصاویر انتخاب‌شده", key=f"pres_make_images_{revision}", use_container_width=True):
+            if not selected:
+                st.warning("حداقل یک اسلاید را انتخاب کن.")
+            else:
+                numbers = [image_options.index(x) + 1 for x in selected]
+                progress = st.progress(0.0, text="آماده‌سازی تصاویر اسلایدها...")
+                for pos, number in enumerate(numbers, 1):
+                    prompt = data["slides"][number - 1].get("image_prompt", "")
+                    if not prompt.strip():
+                        st.warning(f"برای اسلاید {number} توضیح تصویر ثبت نشده است.")
                     else:
-                        image_progress = st.progress(0.0, text="شروع ساخت تصاویر...")
-                        for position, number in enumerate(selected_numbers, 1):
-                            if number in st.session_state.get("presentation_images", {}):
-                                image_progress.progress(position / len(selected_numbers), text=f"تصویر اسلاید {number} از قبل آماده است")
-                                continue
-                            prompt = data["slides"][number - 1].get("image_prompt", "")
-                            if not prompt.strip():
-                                st.warning(f"برای اسلاید {number} توضیح تصویر ثبت نشده است.")
-                                image_progress.progress(position / len(selected_numbers))
-                                continue
-                            try:
-                                with st.spinner(f"در حال ساخت تصویر اسلاید {number}..."):
-                                    st.session_state.presentation_images[number] = generate_image(prompt, image_style, "افقی")
-                            except Exception as exc:
-                                st.warning(f"تصویر اسلاید {number} ساخته نشد: {str(exc)[:220]}")
-                            image_progress.progress(position / len(selected_numbers), text=f"{position} از {len(selected_numbers)} تصویر بررسی شد")
-                for number, image_data in st.session_state.get("presentation_images", {}).items():
-                    if 1 <= number <= len(data["slides"]):
-                        st.image(image_data, caption=f"تصویر اسلاید {number}", use_container_width=True)
+                        try:
+                            image_data = generate_image(prompt, image_style if 'image_style' in locals() else "واقع‌گرایانه",
+                                                        "افقی", provider=image_provider,
+                                                        variation=f"presentation slide {number}; distinct visual composition")
+                            st.session_state.presentation_images[number] = image_data
+                        except Exception as exc:
+                            st.warning(f"تصویر اسلاید {number} ساخته نشد: {str(exc)[:240]}")
+                    progress.progress(pos / len(numbers), text=f"{pos} از {len(numbers)} تصویر بررسی شد")
+        for number, image_data in sorted(st.session_state.get("presentation_images", {}).items()):
+            if 1 <= number <= len(data["slides"]):
+                with st.container(border=True):
+                    st.image(image_data, caption=f"تصویر اسلاید {number}: {data['slides'][number-1].get('title', '')}", use_container_width=True)
+                    if st.button("حذف تصویر این اسلاید", key=f"pres_remove_image_{revision}_{number}"):
+                        st.session_state.presentation_images.pop(number, None)
+                        st.rerun()
 
-            col_a, col_b, col_c = st.columns(3)
-            with col_a:
+    st.markdown("### 📦 خروجی نهایی")
+    col1, col2, col3 = st.columns(3)
+    with col1:
+        try:
+            pptx_data = build_pptx(data, theme if 'theme' in locals() else "سرمه‌ای رسمی",
+                                   author if 'author' in locals() else CREATOR,
+                                   st.session_state.get("presentation_images", {}))
+            st.download_button("⬇️ دانلود PowerPoint قابل ویرایش", pptx_data,
+                               safe_filename(data.get("title", "vardast_presentation"), "pptx"),
+                               "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                               use_container_width=True, key=f"pres_download_pptx_{revision}")
+        except Exception as exc:
+            show_error("ساخت PowerPoint ناموفق بود", exc)
+    with col2:
+        st.download_button("🗒️ دانلود یادداشت سخنران", build_speaker_notes(data),
+                           safe_filename(data.get("title", "speaker_notes"), "txt"),
+                           "text/plain", use_container_width=True, key=f"pres_download_notes_{revision}")
+    with col3:
+        try:
+            pdf_data = build_pdf(data, author if 'author' in locals() else CREATOR)
+            st.download_button("📄 دانلود PDF", pdf_data, safe_filename(data.get("title", "vardast_presentation"), "pdf"),
+                               "application/pdf", use_container_width=True, key=f"pres_download_pdf_{revision}")
+        except Exception as exc:
+            st.caption(f"خروجی PDF در این محیط آماده نشد: {str(exc)[:180]}")
+
+
+# ============================================================
+# 14. FILE ANALYSIS CENTER
+# ============================================================
+
+def render_file_analysis_center() -> None:
+    st.markdown("## 📁 مرکز دریافت و تحلیل فایل ور دست")
+    st.caption("بارگذاری سند، استخراج متن، مرور همه بخش‌ها، پرسش از کل فایل و در صورت تمایل تحلیل بصری PDF با Gemini.")
+    uploaded = st.file_uploader(
+        "فایل یا تصویر را انتخاب کن",
+        type=["pdf", "txt", "md", "csv", "docx", "pptx", "xlsx", "png", "jpg", "jpeg", "webp"],
+        key="file_center_upload",
+        help="PDF تا ۳۰MB، اسناد آفیس تا ۲۵MB، متن تا ۲۰MB و تصویر تا ۱۵MB.",
+    )
+    if uploaded is None:
+        st.info("فایلی انتخاب نشده است. پس از بارگذاری، ابزارهای بررسی در همین صفحه ظاهر می‌شوند.")
+        return
+    raw = uploaded.getvalue()
+    st.write(f"**نام فایل:** {uploaded.name} · **حجم:** {len(raw) / (1024 * 1024):.2f} MB")
+    suffix = uploaded.name.lower().rsplit(".", 1)[-1]
+    if suffix in {"png", "jpg", "jpeg", "webp"}:
+        image_fingerprint = hashlib.sha256(raw).hexdigest()
+        if st.session_state.get("file_center_image_fingerprint") != image_fingerprint:
+            st.session_state.file_center_image_fingerprint = image_fingerprint
+            st.session_state.file_center_last_answer = ""
+        if len(raw) > 15 * 1024 * 1024:
+            st.error("حجم تصویر بیش از ۱۵ مگابایت است؛ یک نسخه کم‌حجم‌تر انتخاب کن.")
+            return
+        try:
+            st.image(raw, caption="پیش‌نمایش تصویر", use_container_width=True)
+        except Exception as exc:
+            st.warning(f"پیش‌نمایش تصویر ممکن نشد: {str(exc)[:160]}")
+        question = st.text_area("درباره تصویر چه چیزی بررسی شود؟", key="file_center_image_question",
+                                placeholder="توصیف، استخراج نوشته، بررسی نمودار یا پاسخ به سؤال...")
+        gemini_image_consent = False
+        if GEMINI_API_KEY:
+            gemini_image_consent = st.checkbox(
+                "اجازه می‌دهم تصویر برای تحلیل به سرویس Google Gemini ارسال شود.",
+                key="file_center_image_gemini_consent",
+            )
+        if st.button("🔎 تحلیل تصویر", key="file_center_image_analyze", type="primary", use_container_width=True):
+            try:
+                from PIL import Image
+                image_obj = Image.open(io.BytesIO(raw))
+                image_obj.verify()
+                if GEMINI_API_KEY and gemini_image_consent:
+                    answer = analyze_image_with_gemini(raw, getattr(uploaded, "type", None) or "image/jpeg", question)
+                elif GROQ_VISION_MODEL:
+                    answer = ask_ai(question or "این تصویر را با جزئیات بررسی کن.", uploaded_image=uploaded)
+                else:
+                    raise RuntimeError("برای تحلیل تصویر، اجازه ارسال به Gemini را بده یا GROQ_VISION_MODEL را در Render فعال کن.")
+                st.session_state.file_center_last_answer = answer
+            except Exception as exc:
+                show_error("تحلیل تصویر ناموفق بود", exc)
+        if st.session_state.get("file_center_last_answer"):
+            st.markdown("### نتیجه تحلیل تصویر")
+            st.markdown(st.session_state.file_center_last_answer)
+        return
+
+    try:
+        fingerprint = hashlib.sha256(raw).hexdigest()
+        if st.session_state.get("file_center_fingerprint") != fingerprint:
+            try:
+                with st.spinner("در حال استخراج کامل فایل؛ این مرحله برای فایل‌های بزرگ فقط یک‌بار اجرا می‌شود..."):
+                    text_content = extract_uploaded_document(uploaded)
+            except Exception as extraction_exc:
+                if suffix == "pdf" and GEMINI_API_KEY:
+                    text_content = ""
+                    st.session_state.file_center_extraction_error = str(extraction_exc)[:300]
+                else:
+                    raise
+            st.session_state.file_center_text = text_content
+            st.session_state.file_center_fingerprint = fingerprint
+            st.session_state.file_center_name = uploaded.name
+            st.session_state.file_center_review = ""
+            st.session_state.file_center_last_answer = ""
+            st.session_state.file_center_gemini_result = ""
+        text_content = st.session_state.get("file_center_text", "")
+        chunks = split_document_chunks(text_content, chunk_size=9500, overlap=500)
+        c1, c2, c3 = st.columns(3)
+        c1.metric("تعداد نویسه‌ها", f"{len(text_content):,}")
+        c2.metric("تعداد واژه‌ها", f"{count_words(text_content):,}")
+        c3.metric("بخش‌های پردازشی", len(chunks))
+        if text_content:
+            st.success("استخراج متن فایل با موفقیت انجام شد.")
+            with st.expander("پیش‌نمایش متن استخراج‌شده", expanded=False):
+                st.text(text_content[:8000])
+        else:
+            st.warning("متن قابل استخراج محلی پیدا نشد؛ احتمالاً PDF اسکن‌شده است. از تحلیل بصری Gemini در پایین استفاده کن.")
+        if suffix == "pdf":
+            st.caption("استخراج متنی همه صفحات PDF انجام می‌شود. برای PDF اسکن‌شده یا تحلیل نمودارها و تصاویر داخل صفحات، OCR یا تحلیل بصری لازم است.")
+            if GEMINI_API_KEY:
+                with st.expander("🧠 تحلیل بصری PDF با Gemini (ارسال فایل به Google)"):
+                    consent = st.checkbox("می‌دانم فایل PDF برای تحلیل به سرویس Google Gemini ارسال می‌شود و اجازه می‌دهم.", key="file_center_gemini_consent")
+                    visual_question = st.text_area("درخواست تحلیل بصری", key="file_center_gemini_question", placeholder="جدول‌ها، نمودارها، تصاویر و صفحات اسکن‌شده را هم بررسی کن.")
+                    if st.button("تحلیل بصری PDF با Gemini", key="file_center_gemini_run", disabled=not consent):
+                        try:
+                            with st.spinner("در حال ارسال امن درخواست به Gemini و تحلیل PDF..."):
+                                result = analyze_pdf_with_gemini(raw, uploaded.name, visual_question)
+                            st.session_state.file_center_gemini_result = result
+                        except Exception as exc:
+                            show_error("تحلیل بصری PDF ناموفق بود", exc)
+                    if st.session_state.get("file_center_gemini_result"):
+                        st.markdown(st.session_state.file_center_gemini_result)
+                        st.download_button("دانلود گزارش Gemini", st.session_state.file_center_gemini_result,
+                                           file_name="vardast_gemini_pdf_review.txt", mime="text/plain",
+                                           key="file_center_gemini_download")
+        if text_content:
+            st.markdown("### 🔍 پرسش و پاسخ از سراسر فایل")
+            question = st.text_area("سؤال درباره سند", key="file_center_doc_question",
+                                    placeholder="مثلاً فصل آخر چه نتیجه‌ای می‌گیرد؟ یا مفهوم X در کدام بخش توضیح داده شده؟")
+            if st.button("پاسخ بر اساس بخش‌های مرتبط کل سند", key="file_center_doc_ask", use_container_width=True):
+                if not question.strip():
+                    st.warning("سؤال را بنویس.")
+                else:
+                    try:
+                        with st.spinner("در حال جست‌وجو در همه بخش‌های سند و ساخت پاسخ مستند..."):
+                            st.session_state.file_center_last_answer = answer_document_question(text_content, question)
+                    except Exception as exc:
+                        show_error("پرسش از فایل ناموفق بود", exc)
+            if st.session_state.get("file_center_last_answer"):
+                with st.container(border=True):
+                    st.markdown(st.session_state.file_center_last_answer)
+                    st.download_button("دانلود پاسخ", st.session_state.file_center_last_answer,
+                                       file_name="vardast_document_answer.txt", mime="text/plain",
+                                       key="file_center_answer_download")
+            st.markdown("### 🧾 گزارش کامل فایل")
+            if st.button("بررسی همه بخش‌های فایل و تولید گزارش جامع", key="file_center_full_review", type="primary", use_container_width=True):
                 try:
-                    pptx_data = build_pptx(data, theme, author, st.session_state.get("presentation_images", {}))
-                    st.download_button(
-                        "⬇️ دانلود PowerPoint قابل ویرایش", pptx_data,
-                        safe_filename(data.get("title", "vardast_presentation"), "pptx"),
-                        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-                        use_container_width=True,
+                    progress = st.progress(0.0, text="آماده‌سازی بررسی...")
+                    report = academy_full_document_review(
+                        text_content,
+                        progress_callback=lambda value, label: progress.progress(value, text=label),
                     )
+                    st.session_state.file_center_review = report
+                    progress.progress(1.0, text="گزارش کامل آماده شد")
                 except Exception as exc:
-                    show_error("ساخت PowerPoint ناموفق بود", exc)
-            with col_b:
-                st.download_button(
-                    "🗒️ دانلود متن ارائه‌دهنده", build_speaker_notes(data),
-                    safe_filename(data.get("title", "speaker_notes"), "txt"),
-                    "text/plain", use_container_width=True,
-                )
-            with col_c:
-                try:
-                    pdf_data = build_pdf(data, author)
-                    st.download_button(
-                        "📄 دانلود PDF", pdf_data,
-                        safe_filename(data.get("title", "vardast_presentation"), "pdf"),
-                        "application/pdf", use_container_width=True,
-                    )
-                except Exception as exc:
-                    st.info(f"خروجی PDF فعلاً آماده نیست: {exc}")
+                    show_error("بررسی کامل فایل ناموفق بود", exc)
+            if st.session_state.get("file_center_review"):
+                with st.container(border=True):
+                    st.markdown(st.session_state.file_center_review)
+                    st.download_button("⬇️ دانلود گزارش کامل", st.session_state.file_center_review,
+                                       file_name="vardast_full_file_review.txt", mime="text/plain",
+                                       key="file_center_review_download")
+            st.download_button("⬇️ دانلود متن استخراج‌شده", text_content,
+                               file_name=safe_filename(uploaded.name.rsplit(".", 1)[0], "txt"),
+                               mime="text/plain", key="file_center_text_download")
+    except Exception as exc:
+        show_error("خواندن یا تحلیل فایل ناموفق بود", exc)
 
 
 # ============================================================
@@ -2899,6 +3184,88 @@ def academy_full_document_review(source_text: str, progress_callback=None) -> st
         max_tokens=3000,
     )
     return (final.choices[0].message.content or "").strip()
+
+def analyze_image_with_gemini(image_bytes: bytes, mime_type: str, question: str = "") -> str:
+    """Analyze an uploaded image with Gemini multimodal understanding."""
+    if not GEMINI_API_KEY:
+        raise RuntimeError("برای تحلیل تصویر با Gemini، GEMINI_API_KEY را در Render تنظیم کن.")
+    if not image_bytes or len(image_bytes) > 15 * 1024 * 1024:
+        raise ValueError("تصویر خالی است یا از سقف ۱۵ مگابایت بیشتر است.")
+    client = _gemini_client()
+    from google.genai import types
+    prompt = question.strip() or "این تصویر را دقیق توصیف کن، نوشته‌های قابل خواندن و عناصر مهم را استخراج کن و اگر نمودار یا جدول دارد توضیح بده."
+    response = client.models.generate_content(
+        model=GEMINI_DOC_MODEL,
+        contents=[prompt + "\nفقط موارد قابل مشاهده را گزارش کن؛ متن ناخوانا را حدس نزن.",
+                  types.Part.from_bytes(data=image_bytes, mime_type=mime_type or "image/jpeg")],
+    )
+    answer = (getattr(response, "text", None) or "").strip()
+    if not answer:
+        raise RuntimeError("Gemini برای تصویر پاسخ متنی برنگرداند.")
+    return answer
+
+
+def analyze_pdf_with_gemini(pdf_bytes: bytes, filename: str, question: str = "") -> str:
+    """Optional multimodal PDF review. Call only after explicit user opt-in in the UI."""
+    if not GEMINI_API_KEY:
+        raise RuntimeError("برای تحلیل بصری PDF، ابتدا GEMINI_API_KEY را در Render تنظیم کن.")
+    if not pdf_bytes or len(pdf_bytes) > 30 * 1024 * 1024:
+        raise ValueError("فایل PDF خالی است یا از سقف ۳۰ مگابایت بیشتر است.")
+    client = _gemini_client()
+    suffix = ".pdf"
+    temp_path = None
+    remote_file = None
+    try:
+        with tempfile.NamedTemporaryFile(prefix="vardast_pdf_", suffix=suffix, delete=False) as tmp:
+            tmp.write(pdf_bytes)
+            temp_path = tmp.name
+        remote_file = client.files.upload(file=temp_path)
+        prompt = (
+            "این PDF را به‌عنوان منبع اصلی بررسی کن. ساختار، متن، جدول‌ها، نمودارها، تصویرها و نکات مهم را "
+            "در حدی که واقعاً در صفحات قابل مشاهده‌اند استخراج کن. شماره صفحه را هرجا ممکن است ذکر کن. "
+            "اگر صفحه‌ای اسکن‌شده، ناخوانا یا ناقص است، صریحاً اعلام کن و چیزی حدس نزن. "
+            "اطلاعات بیرونی را به سند نسبت نده.\n"
+            f"نام فایل: {filename}\nدرخواست کاربر: {question or 'گزارش جامع و دقیق از کل سند'}"
+        )
+        response = client.models.generate_content(
+            model=GEMINI_DOC_MODEL,
+            contents=[prompt, remote_file],
+        )
+        answer = (getattr(response, "text", None) or "").strip()
+        if not answer:
+            raise RuntimeError("مدل Gemini گزارش متنی برنگرداند.")
+        return answer
+    finally:
+        if remote_file is not None:
+            try:
+                client.files.delete(name=remote_file.name)
+            except Exception:
+                pass
+        if temp_path:
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
+
+
+def answer_document_question(source_text: str, question: str) -> str:
+    """Answer from relevant passages selected across the entire extracted document."""
+    if groq is None:
+        raise RuntimeError("کلید GROQ_API_KEY در تنظیمات Render تعریف نشده است.")
+    if not source_text.strip() or not question.strip():
+        raise ValueError("متن سند و سؤال را وارد کن.")
+    context = select_relevant_document_chunks(source_text, question, max_chunks=5, chunk_size=6500)
+    result = groq.chat.completions.create(
+        model=GROQ_MODEL,
+        messages=[
+            {"role": "system", "content": "فقط بر اساس قطعه‌های ارائه‌شده از سند پاسخ بده. اگر پاسخ در سند نیست، صریحاً بگو پیدا نشد. بین نقل محتوای سند و استنباط خودت تفاوت بگذار. در پایان، شماره بخش‌های استفاده‌شده را ذکر کن."},
+            {"role": "user", "content": f"سؤال: {question[:3000]}\n\nقطعه‌های مرتبط از سراسر سند:\n{context[:26000]}"},
+        ],
+        temperature=0.15,
+        max_tokens=2200,
+    )
+    return (result.choices[0].message.content or "").strip()
+
 
 def web_search_basic(query: str, limit: int = 6) -> list[dict[str, str]]:
     """Lightweight public web search via DuckDuckGo HTML; may be unavailable on some hosts."""
@@ -4183,6 +4550,16 @@ def render_app_settings() -> None:
         if st.button("🔄 تازه‌سازی صفحه", use_container_width=True, key="settings_rerun"):
             st.rerun()
 
+    st.subheader("اتصال موتورهای هوش مصنوعی")
+    integration_rows = [
+        {"سرویس": "Groq متن", "وضعیت": "فعال" if GROQ_API_KEY else "نیازمند GROQ_API_KEY"},
+        {"سرویس": "Groq Vision", "وضعیت": "فعال" if GROQ_VISION_MODEL else "نیازمند GROQ_VISION_MODEL"},
+        {"سرویس": "Gemini تصویر و تحلیل بصری PDF", "وضعیت": "فعال" if GEMINI_API_KEY else "اختیاری؛ نیازمند GEMINI_API_KEY"},
+        {"سرویس": "Supabase", "وضعیت": "فعال" if db_ready() else "اتصال تنظیم نشده"},
+    ]
+    st.dataframe(integration_rows, use_container_width=True, hide_index=True)
+    st.caption(f"مدل تصویر Gemini: {GEMINI_IMAGE_MODEL} · مدل تحلیل سند: {GEMINI_DOC_MODEL}. کلیدها فقط از Environment Variables خوانده می‌شوند؛ مقدار محرمانه آن‌ها در صفحه نمایش داده نمی‌شود.")
+
     st.subheader("وضعیت نشست فعلی")
     metrics = [
         {"مورد": "تعداد پیام‌های گفتگوی باز", "مقدار": len(st.session_state.get("messages", []))},
@@ -4198,7 +4575,7 @@ def render_app_settings() -> None:
         "- اگر فقط تصویرسازی کند است، محدودیت سرویس عمومی تصویرسازی یا شبکه را بررسی کن؛ تولید تصویر ذاتاً زمان‌بر است.\n"
         "- اگر بررسی فایل بزرگ طول می‌کشد، نتایج موفق هر بخش اکنون موقتاً ذخیره می‌شوند تا اجرای دوباره از ابتدا شروع نشود.\n"
         "- اگر پاسخ چت طولانی است، ور دست تاریخچه را با سقف مشخص به مدل می‌فرستد تا درخواست بیش از حد بزرگ نشود.\n"
-        "- برای PDF اسکن‌شده، OCR لازم است؛ استخراج متن معمولی نمی‌تواند نوشته‌های داخل عکس را بخواند.\n"
+        "- برای PDF اسکن‌شده یا نمودارهای تصویری، در صورت تنظیم GEMINI_API_KEY می‌توانی با اجازه صریح از تحلیل بصری Gemini استفاده کنی؛ در غیر این صورت OCR جداگانه لازم است.\n"
         "- کلیدهای API را فقط در Environment Variables سرویس Render نگه دار و در کد یا تصویر صفحه منتشر نکن."
     )
 
@@ -4226,6 +4603,15 @@ def main() -> None:
     )
 
     # نمایش آکادمی مستقل از گفتگو است؛ وضعیت گفتگوی فعلی حفظ می‌شود.
+    if st.session_state.app_section == "📁 مرکز فایل و تحلیل":
+        render_file_analysis_center()
+        return
+    if st.session_state.app_section == "🎨 استودیوی تصویرسازی":
+        render_image_studio()
+        return
+    if st.session_state.app_section == "📽️ استودیوی پاورپوینت":
+        render_presentation_studio()
+        return
     if st.session_state.app_section == "🎙️ استودیوی صوت هوشمند":
         render_audio_studio()
         return
@@ -4281,8 +4667,6 @@ def main() -> None:
     render_chat_history()
     uploaded, extra_text = render_file_panel()
     render_voice_panel()
-    render_image_studio()
-    render_presentation_studio()
 
     prompt = st.chat_input("پیامت را برای ور دست بنویس...")
     if prompt:
