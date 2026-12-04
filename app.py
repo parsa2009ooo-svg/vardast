@@ -41,6 +41,7 @@ from typing import Any, Optional
 
 import requests
 import streamlit as st
+import streamlit.components.v1 as components
 from gtts import gTTS
 from openai import OpenAI
 from PyPDF2 import PdfReader
@@ -64,7 +65,7 @@ st.set_page_config(
 )
 
 APP_NAME = "ور دست"
-APP_VERSION = "Ultimate Studio 3.0"
+APP_VERSION = "Ultimate Studio 4.0"
 CREATOR = "سید محمد پارسا حسینی"
 MAX_PDF_BYTES = 30 * 1024 * 1024
 MAX_TEXT_BYTES = 20 * 1024 * 1024
@@ -1137,9 +1138,25 @@ def render_sidebar() -> None:
 
         st.divider()
         st.markdown("### 🧭 بخش‌های ور دست")
-        st.radio(
-            "انتخاب بخش",
-            ["گفتگو", "📁 مرکز فایل و تحلیل", "🎨 استودیوی تصویرسازی", "📽️ استودیوی پاورپوینت", "🎙️ استودیوی صوت هوشمند", "🎓 آکادمی ور دست", "📚 کتابخانه دانش", "🧰 ابزارهای پیشرفته", "🧩 دستیارهای کاربردی", "🚀 مرکز ۳۵۵ ابزار", "₿ آزمایشگاه رمزارز", "⚙️ تنظیمات و سلامت سیستم"],
+        st.selectbox(
+            "رفتن به محیط کاری",
+            [
+                "گفتگو",
+                "💻 استودیوی برنامه‌نویسی",
+                "🌐 استودیوی وب‌سازی",
+                "🎮 استودیوی بازی‌سازی",
+                "📁 مرکز فایل و تحلیل",
+                "🎨 استودیوی تصویرسازی",
+                "📽️ استودیوی پاورپوینت",
+                "🎙️ استودیوی صوت هوشمند",
+                "🎓 آکادمی ور دست",
+                "📚 کتابخانه دانش",
+                "🧰 ابزارهای پیشرفته",
+                "🧩 دستیارهای کاربردی",
+                "🚀 مرکز ۳۵۵ ابزار",
+                "₿ آزمایشگاه رمزارز",
+                "⚙️ تنظیمات و سلامت سیستم",
+            ],
             key="app_section",
             label_visibility="collapsed",
         )
@@ -4580,6 +4597,272 @@ def render_app_settings() -> None:
     )
 
 
+
+# ============================================================
+# 20.5 INDEPENDENT CREATION STUDIOS
+# ============================================================
+
+def _extract_code_block(raw: str, language: str = "") -> str:
+    """Extract the first fenced code block, otherwise return the model output."""
+    text = (raw or "").strip()
+    match = re.search(r"```(?:[A-Za-z0-9_+#.-]+)?\s*(.*?)```", text, flags=re.S)
+    return match.group(1).strip() if match else text
+
+
+def _studio_header(icon: str, title: str, subtitle: str) -> None:
+    st.markdown(
+        f"""<div class="hero"><h1>{icon} {title}</h1>
+        <p>{subtitle}</p></div>""",
+        unsafe_allow_html=True,
+    )
+
+
+def render_programming_studio() -> None:
+    """Independent coding workspace: prompt, editor, AI review and file export."""
+    _studio_header("💻", "استودیوی برنامه‌نویسی", "محیط مستقل برای تولید، ویرایش، توضیح و بازبینی کد.")
+    st.caption("این محیط کد را تولید و بررسی می‌کند؛ اجرای کد روی سرور ور دست انجام نمی‌شود.")
+
+    languages = ["Python", "JavaScript", "HTML", "CSS", "SQL", "Java", "C++", "Dart / Flutter", "زبان دیگر"]
+    left, right = st.columns([1, 1])
+    with left:
+        language = st.selectbox("زبان برنامه‌نویسی", languages, key="coding_studio_language")
+        task = st.selectbox(
+            "نوع کار",
+            ["ساخت برنامه جدید", "رفع خطا", "توضیح کد", "بهینه‌سازی و بازبینی", "نوشتن تست", "تبدیل کد به زبان دیگر"],
+            key="coding_studio_task",
+        )
+    with right:
+        project_name = st.text_input("نام پروژه", key="coding_studio_project", placeholder="مثلاً مدیریت کارها")
+        output_name = st.text_input("نام فایل خروجی", key="coding_studio_filename", placeholder="مثلاً main.py")
+
+    request_text = st.text_area(
+        "شرح کاری که می‌خواهی انجام شود",
+        height=115,
+        key="coding_studio_request",
+        placeholder="هدف برنامه، امکانات موردنیاز و رفتار مورد انتظار را توضیح بده...",
+    )
+    existing_code = st.text_area(
+        "کد فعلی یا پیام خطا (اختیاری)",
+        height=220,
+        key="coding_studio_input",
+        placeholder="کد فعلی یا متن خطا را اینجا قرار بده...",
+    )
+    if st.button("✨ تولید یا بررسی کد", type="primary", key="coding_studio_run", use_container_width=True):
+        if not request_text.strip() and not existing_code.strip():
+            st.warning("شرح کار یا کد فعلی را وارد کن.")
+        else:
+            prompt = f"""در نقش مهندس نرم‌افزار و مربی برنامه‌نویسی عمل کن.
+نوع درخواست: {task}
+زبان: {language}
+نام پروژه: {project_name or 'بدون نام'}
+شرح کاربر:
+{request_text}
+کد یا خطای موجود:
+{existing_code}
+قواعد:
+- اگر درخواست ساخت است، یک فایل کامل و قابل اجرا تولید کن.
+- اگر درخواست رفع خطاست، علت را توضیح بده و نسخه کامل اصلاح‌شده را ارائه کن.
+- قابلیت‌های موجود و نامرتبط را بی‌دلیل حذف نکن.
+- از وابستگی‌های غیرضروری پرهیز کن و پیش‌نیازها را مشخص کن.
+- ابتدا خلاصه راه‌حل و سپس یک بلوک کد با برچسب {language} ارائه کن.
+- هیچ کلید API، رمز عبور یا داده محرمانه‌ای درخواست نکن.
+"""
+            try:
+                with st.spinner("در حال کار روی کد..."):
+                    st.session_state.coding_studio_result = advanced_ai(prompt, 0.2, 4200)
+            except Exception as exc:
+                show_error("استودیوی برنامه‌نویسی", exc)
+
+    result = st.session_state.get("coding_studio_result", "")
+    if result:
+        st.markdown("### خروجی دستیار")
+        st.markdown(result)
+        code = _extract_code_block(result, language)
+        st.markdown("### ویرایشگر خروجی")
+        edited = st.text_area("کد قابل ویرایش", value=code, height=300, key="coding_studio_edited")
+        ext_map = {
+            "Python": "py", "JavaScript": "js", "HTML": "html", "CSS": "css",
+            "SQL": "sql", "Java": "java", "C++": "cpp", "Dart / Flutter": "dart",
+            "زبان دیگر": "txt",
+        }
+        filename = (output_name.strip() or "vardast_project")
+        if "." not in filename:
+            filename += "." + ext_map.get(language, "txt")
+        st.download_button(
+            "⬇️ دریافت فایل کد",
+            edited,
+            file_name=filename,
+            mime="text/plain",
+            key="coding_studio_download",
+            use_container_width=True,
+        )
+
+
+def render_web_studio() -> None:
+    """Standalone website builder with downloadable HTML and in-app preview."""
+    _studio_header("🌐", "استودیوی وب‌سازی", "از ایده تا صفحه وب؛ طراحی، تولید کد، پیش‌نمایش و دریافت فایل.")
+    st.caption("خروجی این نسخه یک فایل مستقل HTML است؛ انتشار عمومی سایت به میزبانی و دامنه نیاز دارد.")
+
+    c1, c2 = st.columns(2)
+    with c1:
+        site_name = st.text_input("نام سایت", key="web_studio_name", placeholder="مثلاً آکادمی من")
+        site_type = st.selectbox(
+            "نوع وب‌سایت",
+            ["شخصی و نمونه‌کار", "شرکتی", "آموزشی", "فروشگاهی نمایشی", "وبلاگ", "صفحه معرفی محصول", "سفارشی"],
+            key="web_studio_type",
+        )
+        site_language = st.selectbox("زبان سایت", ["فارسی و راست‌چین", "انگلیسی", "دوزبانه"], key="web_studio_language")
+    with c2:
+        design = st.selectbox(
+            "سبک طراحی",
+            ["مدرن و مینیمال", "تیره و حرفه‌ای", "روشن و ساده", "رنگی و خلاقانه", "رسمی و شرکتی"],
+            key="web_studio_design",
+        )
+        sections = st.text_input(
+            "بخش‌های صفحه",
+            value="خانه، درباره ما، خدمات، نمونه‌کارها، تماس",
+            key="web_studio_sections",
+        )
+        accent = st.text_input("رنگ اصلی دلخواه (اختیاری)", key="web_studio_accent", placeholder="مثلاً آبی یا #315caa")
+
+    description = st.text_area(
+        "توضیح سایت و امکانات موردنیاز",
+        height=120,
+        key="web_studio_description",
+        placeholder="مخاطب سایت کیست؟ چه چیزی باید نمایش داده شود؟ چه امکاناتی لازم است؟",
+    )
+    if st.button("🚀 ساخت وب‌سایت", type="primary", key="web_studio_generate", use_container_width=True):
+        if not description.strip():
+            st.warning("هدف و محتوای سایت را توضیح بده.")
+        else:
+            prompt = f"""یک وب‌سایت کامل و زیبا در قالب یک فایل مستقل HTML5 بساز.
+نام: {site_name or 'وب‌سایت جدید'}
+نوع: {site_type}
+زبان: {site_language}
+سبک بصری: {design}
+رنگ اصلی: {accent or 'متناسب با طراحی'}
+بخش‌ها: {sections}
+شرح و امکانات:
+{description}
+الزامات:
+- HTML، CSS و JavaScript همگی در یک فایل باشند.
+- طراحی واکنش‌گرا برای موبایل و دسکتاپ، فاصله‌گذاری منظم و سلسله‌مراتب بصری حرفه‌ای داشته باشد.
+- در حالت فارسی از dir="rtl" و متن فارسی روان استفاده کن.
+- منو و دکمه‌های داخل صفحه تا حد امکان با JavaScript محلی کار کنند.
+- از کتابخانه یا فونت خارجی و API key استفاده نکن.
+- فرم تماس یا پرداخت را فقط نمایشی بساز و روشن کن که ارسال واقعی انجام نمی‌شود.
+- هیچ سرویس بیرونی یا اتصال پنهانی ایجاد نکن.
+- فقط کد HTML کامل را داخل یک بلوک ```html برگردان؛ توضیح بیرون بلوک ننویس.
+"""
+            try:
+                with st.spinner("در حال طراحی و ساخت وب‌سایت..."):
+                    raw = advanced_ai(prompt, 0.35, 5200)
+                html_code = _extract_code_block(raw, "html")
+                if "<html" not in html_code.lower() and "<!doctype" not in html_code.lower():
+                    raise ValueError("خروجی دریافت شد اما HTML کامل نبود. درخواست را دقیق‌تر کن و دوباره بساز.")
+                st.session_state.web_studio_html = html_code
+            except Exception as exc:
+                show_error("ساخت وب‌سایت ناموفق بود", exc)
+
+    html_code = st.session_state.get("web_studio_html", "")
+    if html_code:
+        st.markdown("### پیش‌نمایش وب‌سایت")
+        try:
+            components.html(html_code, height=650, scrolling=True)
+        except Exception as exc:
+            st.warning(f"پیش‌نمایش در این محیط نمایش داده نشد: {str(exc)[:180]}")
+        with st.expander("مشاهده و ویرایش کد HTML"):
+            edited_html = st.text_area("کد HTML", value=html_code, height=350, key="web_studio_html_editor")
+            st.download_button(
+                "⬇️ دریافت وب‌سایت",
+                edited_html,
+                file_name="vardast_website.html",
+                mime="text/html",
+                key="web_studio_html_download",
+                use_container_width=True,
+            )
+        st.caption("پیش‌نمایش داخل قاب جداگانه مرورگر نمایش داده می‌شود. برای انتشار سایت باید فایل را روی یک میزبان وب قرار بدهی.")
+
+
+def render_game_studio() -> None:
+    """Standalone beginner-friendly HTML game builder with preview and export."""
+    _studio_header("🎮", "استودیوی بازی‌سازی", "ایده بازی را تعریف کن، نسخه اولیه بساز، در همین صفحه امتحان کن و فایل بگیر.")
+    st.caption("بازی‌های این استودیو به‌صورت HTML و JavaScript محلی ساخته می‌شوند و برای اجرا به نصب کتابخانه نیاز ندارند.")
+
+    c1, c2 = st.columns(2)
+    with c1:
+        game_name = st.text_input("نام بازی", key="game_studio_name", placeholder="مثلاً ماجراجویی کوچک")
+        genre = st.selectbox(
+            "سبک بازی",
+            ["معمایی", "سکوبازی دوبعدی ساده", "حدس عدد", "آموزشی و پرسش‌وپاسخ", "واکنشی و امتیازی", "کارت و حافظه", "سفارشی"],
+            key="game_studio_genre",
+        )
+    with c2:
+        difficulty = st.selectbox("سطح پیچیدگی", ["ساده و مناسب شروع", "متوسط", "پیشرفته در حد HTML5"], key="game_studio_difficulty")
+        visual_style = st.selectbox(
+            "ظاهر بازی",
+            ["رنگارنگ", "پیکسلی", "مینیمال", "فضایی", "فانتزی", "تیره و نئونی"],
+            key="game_studio_visual",
+        )
+
+    mechanics = st.text_area(
+        "قوانین و امکانات بازی",
+        height=130,
+        key="game_studio_mechanics",
+        placeholder="بازیکن چه کاری انجام دهد؟ هدف و روش امتیازگیری چیست؟ کنترل‌ها چگونه باشند؟",
+    )
+    if st.button("🕹️ ساخت بازی", type="primary", key="game_studio_generate", use_container_width=True):
+        if not mechanics.strip():
+            st.warning("قوانین و هدف بازی را توضیح بده.")
+        else:
+            prompt = f"""یک بازی کامل و قابل بازی در قالب یک فایل HTML5 خودبسنده بساز.
+نام: {game_name or 'بازی ور دست'}
+سبک: {genre}
+پیچیدگی: {difficulty}
+ظاهر: {visual_style}
+قوانین و امکانات:
+{mechanics}
+الزامات فنی و کیفیت:
+- تمام HTML، CSS و JavaScript در یک فایل باشد.
+- بازی در مرورگر موبایل و دسکتاپ کار کند و کنترل لمسی مناسب داشته باشد.
+- صفحه شروع، راهنمای کوتاه، امتیاز یا وضعیت بازی و دکمه شروع مجدد داشته باشد.
+- بازی واقعاً قابل تعامل باشد؛ صرفاً تصویر یا توضیح نباشد.
+- هیچ فایل خارجی، کتابخانه خارجی، شبکه، حساب کاربری یا API key لازم نباشد.
+- کد خوانا و دارای توضیح‌های کوتاه باشد.
+- از محتوای مناسب همه سنین استفاده کن.
+- فقط کد HTML کامل را در یک بلوک ```html برگردان.
+"""
+            try:
+                with st.spinner("در حال ساخت نمونه بازی..."):
+                    raw = advanced_ai(prompt, 0.45, 6000)
+                game_html = _extract_code_block(raw, "html")
+                if "<html" not in game_html.lower() and "<!doctype" not in game_html.lower():
+                    raise ValueError("خروجی HTML کامل نبود؛ دوباره با شرح دقیق‌تر امتحان کن.")
+                st.session_state.game_studio_html = game_html
+            except Exception as exc:
+                show_error("ساخت بازی ناموفق بود", exc)
+
+    game_html = st.session_state.get("game_studio_html", "")
+    if game_html:
+        st.markdown("### پیش‌نمایش و اجرای بازی")
+        try:
+            components.html(game_html, height=680, scrolling=True)
+        except Exception as exc:
+            st.warning(f"پیش‌نمایش در این محیط نمایش داده نشد: {str(exc)[:180]}")
+        with st.expander("مشاهده و ویرایش کد بازی"):
+            edited_game = st.text_area("کد HTML بازی", value=game_html, height=350, key="game_studio_html_editor")
+            st.download_button(
+                "⬇️ دریافت فایل بازی",
+                edited_game,
+                file_name="vardast_game.html",
+                mime="text/html",
+                key="game_studio_html_download",
+                use_container_width=True,
+            )
+        st.caption("فایل HTML را می‌توانی در مرورگر باز کنی. برای تبدیل به اپ موبایل یا انتشار فروشگاهی، مرحله بسته‌بندی جداگانه لازم است.")
+
+
+
 # ============================================================
 # 21. MAIN
 # ============================================================
@@ -4601,6 +4884,17 @@ def main() -> None:
         """,
         unsafe_allow_html=True,
     )
+
+    # هر استودیوی ساخت، صفحه مستقل دارد و با سایر ابزارها تو‌در‌تو نیست.
+    if st.session_state.app_section == "💻 استودیوی برنامه‌نویسی":
+        render_programming_studio()
+        return
+    if st.session_state.app_section == "🌐 استودیوی وب‌سازی":
+        render_web_studio()
+        return
+    if st.session_state.app_section == "🎮 استودیوی بازی‌سازی":
+        render_game_studio()
+        return
 
     # نمایش آکادمی مستقل از گفتگو است؛ وضعیت گفتگوی فعلی حفظ می‌شود.
     if st.session_state.app_section == "📁 مرکز فایل و تحلیل":
