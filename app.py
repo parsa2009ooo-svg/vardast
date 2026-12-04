@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 Vardast | ور دست
-Streamlit + Groq + Supabase + Pollinations
+Streamlit + configurable OpenAI-compatible AI + Groq Audio + Supabase + Pollinations
 Creator: سید محمد پارسا حسینی
 
 Run:
@@ -9,7 +9,12 @@ Run:
     streamlit run app.py
 
 Environment variables:
-    GROQ_API_KEY
+    AI_PROVIDER=groq                 # groq (default) or openai-compatible
+    AI_API_KEY                       # required for openai-compatible
+    AI_BASE_URL                      # required for openai-compatible
+    AI_MODEL                         # required for openai-compatible
+    AI_VISION_MODEL                  # optional vision model for compatible provider
+    GROQ_API_KEY                     # optional separate Groq audio transcription service
     GROQ_MODEL
     GROQ_VISION_MODEL
     GEMINI_API_KEY (optional: Gemini image generation/editing and visual PDF/image analysis)
@@ -65,7 +70,7 @@ st.set_page_config(
 )
 
 APP_NAME = "ور دست"
-APP_VERSION = "Ultimate Studio 4.0"
+APP_VERSION = "Ultimate Studio 4.1"
 CREATOR = "سید محمد پارسا حسینی"
 MAX_PDF_BYTES = 30 * 1024 * 1024
 MAX_TEXT_BYTES = 20 * 1024 * 1024
@@ -83,9 +88,29 @@ _http_retry = Retry(
 HTTP.mount("https://", HTTPAdapter(max_retries=_http_retry, pool_connections=12, pool_maxsize=12))
 HTTP.mount("http://", HTTPAdapter(max_retries=_http_retry, pool_connections=4, pool_maxsize=4))
 
+# Text AI can use Groq (legacy/default) or any legally available
+# OpenAI-compatible provider. Audio transcription remains a separate Groq
+# integration because compatible chat APIs do not necessarily expose Whisper.
+AI_PROVIDER = os.getenv("AI_PROVIDER", "groq").strip().lower()
+AI_API_KEY = os.getenv("AI_API_KEY", "").strip()
+AI_BASE_URL = os.getenv("AI_BASE_URL", "").strip().rstrip("/")
+AI_MODEL = os.getenv("AI_MODEL", "").strip()
+AI_VISION_MODEL = os.getenv("AI_VISION_MODEL", "").strip()
+
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
 GROQ_VISION_MODEL = os.getenv("GROQ_VISION_MODEL", "").strip()
+
+if AI_PROVIDER in {"custom", "compatible", "openai", "openai-compatible"}:
+    AI_PROVIDER = "openai-compatible"
+    if AI_MODEL:
+        GROQ_MODEL = AI_MODEL
+    GROQ_VISION_MODEL = AI_VISION_MODEL
+    AI_PROVIDER_LABEL = "سرویس سازگار با OpenAI"
+else:
+    AI_PROVIDER = "groq"
+    AI_PROVIDER_LABEL = "Groq"
+
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_IMAGE_MODEL = os.getenv("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image").strip()
 GEMINI_DOC_MODEL = os.getenv("GEMINI_DOC_MODEL", "gemini-3.8-flash").strip()
@@ -161,6 +186,7 @@ hr {{border-color:rgba(255,255,255,.10)!important;}}
 
 @st.cache_resource
 def get_groq_client() -> Optional[OpenAI]:
+    """Dedicated Groq client, retained for Whisper audio transcription."""
     if not GROQ_API_KEY:
         return None
     return OpenAI(
@@ -172,6 +198,21 @@ def get_groq_client() -> Optional[OpenAI]:
 
 
 @st.cache_resource
+def get_ai_client() -> Optional[OpenAI]:
+    """Primary text/vision client; supports Groq or an OpenAI-compatible endpoint."""
+    if AI_PROVIDER == "openai-compatible":
+        if not (AI_API_KEY and AI_BASE_URL and AI_MODEL):
+            return None
+        return OpenAI(
+            api_key=AI_API_KEY,
+            base_url=AI_BASE_URL,
+            timeout=90.0,
+            max_retries=1,
+        )
+    return get_groq_client()
+
+
+@st.cache_resource
 def get_supabase_client() -> Optional[Client]:
     if not SUPABASE_URL or not SUPABASE_ANON_KEY:
         return None
@@ -180,10 +221,18 @@ def get_supabase_client() -> Optional[Client]:
 
 CLIENT_INIT_ERRORS: dict[str, str] = {}
 try:
-    groq = get_groq_client()
+    # Compatibility alias: existing text tools use `groq`, now the selected AI client.
+    groq = get_ai_client()
 except Exception as _client_exc:
     groq = None
-    CLIENT_INIT_ERRORS["groq"] = str(_client_exc)[:300]
+    CLIENT_INIT_ERRORS["text_ai"] = str(_client_exc)[:300]
+
+try:
+    groq_audio = get_groq_client()
+except Exception as _client_exc:
+    groq_audio = None
+    CLIENT_INIT_ERRORS["groq_audio"] = str(_client_exc)[:300]
+
 try:
     supabase = get_supabase_client()
 except Exception as _client_exc:
@@ -513,9 +562,9 @@ def build_context(extra_text: str = "") -> list[dict[str, Any]]:
 
 def ask_ai(prompt: str, uploaded_image: Any = None, extra_text: str = "") -> str:
     if groq is None:
-        raise RuntimeError("متغیر GROQ_API_KEY تنظیم نشده است.")
+        raise RuntimeError("اتصال هوش مصنوعی متن تنظیم نشده است؛ AI_PROVIDER و تنظیمات سرویس انتخاب‌شده را بررسی کن.")
     if uploaded_image and not GROQ_VISION_MODEL:
-        raise RuntimeError("برای تحلیل تصویر، GROQ_VISION_MODEL را در تنظیمات Render روی یک مدل بیناییِ فعال تنظیم کن.")
+        raise RuntimeError("برای تحلیل تصویر، AI_VISION_MODEL (در حالت سازگار) یا GROQ_VISION_MODEL را روی یک مدل بیناییِ فعال تنظیم کن.")
     model = GROQ_VISION_MODEL if uploaded_image else GROQ_MODEL
     if extra_text.strip() and len(extra_text) > 22000:
         extra_text = select_relevant_document_chunks(extra_text, prompt, max_chunks=5)
@@ -559,7 +608,7 @@ def transform_answer(action: str, content: str) -> str:
         "خودارزیابی و اصلاح": "پاسخ را از نظر دقت، وضوح و کامل‌بودن بررسی کن؛ سپس نسخه اصلاح‌شده را ارائه بده.",
     }
     if groq is None:
-        raise RuntimeError("کلید Groq تنظیم نشده است.")
+        raise RuntimeError("اتصال هوش مصنوعی متن تنظیم نشده است؛ تنظیمات سرویس هوش مصنوعی را بررسی کن.")
     result = groq.chat.completions.create(
         model=GROQ_MODEL,
         messages=[
@@ -689,15 +738,15 @@ def select_relevant_document_chunks(text: str, query: str, max_chunks: int = 5,
 
 def transcribe_audio(audio_file: Any, translate_to_english: bool = False) -> str:
     """Transcribe automatically; optionally return an English translation for English-only workflows."""
-    if groq is None:
-        raise RuntimeError("کلید GROQ_API_KEY تنظیم نشده است.")
+    if groq_audio is None:
+        raise RuntimeError("برای تبدیل صوت به متن، کلید GROQ_API_KEY را در تنظیمات Render تعریف کن.")
     raw = audio_file.getvalue()
     if len(raw) > 25 * 1024 * 1024:
         raise ValueError("حجم فایل صوتی بیش از ۲۵ مگابایت است؛ فایل کوتاه‌تر یا فشرده‌تر انتخاب کن.")
     audio_tuple = (audio_file.name or "voice.wav", raw)
     if translate_to_english:
         try:
-            translated = groq.audio.translations.create(
+            translated = groq_audio.audio.translations.create(
                 model="whisper-large-v3",
                 file=audio_tuple,
                 response_format="text",
@@ -709,7 +758,7 @@ def transcribe_audio(audio_file: Any, translate_to_english: bool = False) -> str
         except Exception:
             # Fallback: transcribe in the detected/original language, then translate with the text model.
             pass
-    result = groq.audio.transcriptions.create(
+    result = groq_audio.audio.transcriptions.create(
         model="whisper-large-v3-turbo",
         file=audio_tuple,
         response_format="text",
@@ -741,7 +790,7 @@ def make_tts(text: str, language_choice: str, slow: bool = False) -> io.BytesIO:
 def audio_ai_transform(action: str, transcript: str) -> str:
     """Clean, summarize, or extract useful notes from a user-provided transcript."""
     if groq is None:
-        raise RuntimeError("متغیر GROQ_API_KEY تنظیم نشده است.")
+        raise RuntimeError("اتصال هوش مصنوعی متن تنظیم نشده است؛ AI_PROVIDER و تنظیمات سرویس انتخاب‌شده را بررسی کن.")
     instructions = {
         "پاک‌سازی متن": "متن پیاده‌سازی‌شده را با حفظ کامل معنا، مرتب و خوانا کن. فقط خطاهای واضح گفتاری و نشانه‌گذاری را اصلاح کن؛ چیزی اختراع نکن.",
         "خلاصه هوشمند": "خلاصه‌ای دقیق و منظم از محتوای صوت تهیه کن. نکته‌های اصلی و نتیجه‌ها را نگه دار و اطلاعاتی اضافه نکن.",
@@ -762,7 +811,7 @@ def audio_ai_transform(action: str, transcript: str) -> str:
 
 def create_narration_script(topic: str, style: str, duration: str) -> str:
     if groq is None:
-        raise RuntimeError("متغیر GROQ_API_KEY تنظیم نشده است.")
+        raise RuntimeError("اتصال هوش مصنوعی متن تنظیم نشده است؛ AI_PROVIDER و تنظیمات سرویس انتخاب‌شده را بررسی کن.")
     prompt = (
         f"برای موضوع زیر یک متن گویندگی فارسی بنویس. سبک: {style}. "
         f"مدت تقریبی: {duration}. متن روان، طبیعی و مناسب بلندخوانی باشد؛ "
@@ -1590,7 +1639,7 @@ def _extract_json_object(raw: str) -> dict[str, Any]:
 def expand_presentation_material(source_text: str, request: str) -> str:
     """Generate a clearly separated and editable supplementary knowledge section."""
     if groq is None:
-        raise RuntimeError("متغیر GROQ_API_KEY تنظیم نشده است.")
+        raise RuntimeError("اتصال هوش مصنوعی متن تنظیم نشده است؛ AI_PROVIDER و تنظیمات سرویس انتخاب‌شده را بررسی کن.")
     if not request.strip():
         raise ValueError("درخواست تکمیل مطلب را بنویس.")
     result = groq.chat.completions.create(
@@ -1608,7 +1657,7 @@ def create_presentation_outline(source_text: str, title: str, audience: str,
                                  slide_count: int, style: str,
                                  custom_instructions: str = "") -> dict[str, Any]:
     if groq is None:
-        raise RuntimeError("متغیر GROQ_API_KEY در تنظیمات Render تنظیم نشده است.")
+        raise RuntimeError("اتصال هوش مصنوعی متن در Render تنظیم نشده است؛ AI_PROVIDER و کلیدهای سرویس را بررسی کن.")
     instruction = f"""یک ارائه فارسی حرفه‌ای، دقیق، منسجم و قابل تدریس بساز. فقط JSON معتبر برگردان.
 ساختار: {{"title":"...","subtitle":"...","slides":[{{"title":"...","bullets":["..."],"speaker_notes":"...","image_prompt":"..."}}],"sources":["..."]}}
 قواعد اجباری:
@@ -1995,7 +2044,7 @@ def build_pdf(data: dict[str, Any], author: str) -> bytes:
 def build_full_document_brief(source_text: str, progress_callback=None) -> str:
     """Summarize every document chunk before generating slides; avoids first-page-only PPTs."""
     if groq is None:
-        raise RuntimeError("کلید GROQ_API_KEY در تنظیمات Render تعریف نشده است.")
+        raise RuntimeError("اتصال هوش مصنوعی متن در Render تنظیم نشده است؛ AI_PROVIDER و کلیدهای سرویس را بررسی کن.")
     chunks = split_document_chunks(source_text, chunk_size=9500, overlap=500)
     if not chunks:
         raise ValueError("متن قابل استفاده‌ای برای ساخت ارائه وجود ندارد.")
@@ -2534,7 +2583,7 @@ def academy_save_persistent_data(show_feedback: bool = False) -> bool:
 def tutor_get_reply(task: str, user_text: str = "", source_text: str = "") -> str:
     """Generate a tutoring response without mixing it into the general chat."""
     if groq is None:
-        raise RuntimeError("کلید GROQ_API_KEY در تنظیمات Render تعریف نشده است.")
+        raise RuntimeError("اتصال هوش مصنوعی متن در Render تنظیم نشده است؛ AI_PROVIDER و کلیدهای سرویس را بررسی کن.")
 
     grade = st.session_state.get("tutor_grade", "یازدهم")
     field = st.session_state.get("tutor_field", "انسانی")
@@ -2732,7 +2781,7 @@ def render_tutor_workspace() -> None:
 def academy_generate_json(prompt: str) -> Any:
     """Ask Groq for structured academy content and parse its JSON response."""
     if groq is None:
-        raise RuntimeError("کلید GROQ_API_KEY در تنظیمات Render تعریف نشده است.")
+        raise RuntimeError("اتصال هوش مصنوعی متن در Render تنظیم نشده است؛ AI_PROVIDER و کلیدهای سرویس را بررسی کن.")
     result = groq.chat.completions.create(
         model=GROQ_MODEL,
         messages=[
@@ -2967,7 +3016,7 @@ def render_academy_page() -> None:
 def advanced_ai(prompt: str, temperature: float = 0.25, max_tokens: int = 2600) -> str:
     """Shared model call for the advanced toolbox."""
     if groq is None:
-        raise RuntimeError("کلید GROQ_API_KEY در تنظیمات Render تنظیم نشده است.")
+        raise RuntimeError("اتصال هوش مصنوعی متن در Render تنظیم نشده است؛ AI_PROVIDER و کلیدهای سرویس را بررسی کن.")
     result = groq.chat.completions.create(
         model=GROQ_MODEL,
         messages=[
@@ -3121,7 +3170,7 @@ def extract_uploaded_document(uploaded: Any) -> str:
 def _cached_academy_chunk_review(chunk: str, model_name: str) -> str:
     """Cache each successful chunk review; retrying a failed long review won't redo completed chunks."""
     if groq is None:
-        raise RuntimeError("کلید GROQ_API_KEY در تنظیمات Render تعریف نشده است.")
+        raise RuntimeError("اتصال هوش مصنوعی متن در Render تنظیم نشده است؛ AI_PROVIDER و کلیدهای سرویس را بررسی کن.")
     result = groq.chat.completions.create(
         model=model_name,
         messages=[
@@ -3140,7 +3189,7 @@ def _cached_academy_chunk_review(chunk: str, model_name: str) -> str:
 def _cached_presentation_chunk_brief(chunk: str, model_name: str) -> str:
     """Cache presentation summaries per source chunk to avoid repeated API calls."""
     if groq is None:
-        raise RuntimeError("کلید GROQ_API_KEY در تنظیمات Render تعریف نشده است.")
+        raise RuntimeError("اتصال هوش مصنوعی متن در Render تنظیم نشده است؛ AI_PROVIDER و کلیدهای سرویس را بررسی کن.")
     result = groq.chat.completions.create(
         model=model_name,
         messages=[
@@ -3158,7 +3207,7 @@ def _cached_presentation_chunk_brief(chunk: str, model_name: str) -> str:
 def academy_full_document_review(source_text: str, progress_callback=None) -> str:
     """Review every chunk of a long source, then synthesize a grounded whole-file report."""
     if groq is None:
-        raise RuntimeError("کلید GROQ_API_KEY در تنظیمات Render تعریف نشده است.")
+        raise RuntimeError("اتصال هوش مصنوعی متن در Render تنظیم نشده است؛ AI_PROVIDER و کلیدهای سرویس را بررسی کن.")
     chunks = split_document_chunks(source_text, chunk_size=9500, overlap=500)
     if not chunks:
         raise ValueError("متن قابل بررسی در فایل پیدا نشد.")
@@ -3268,7 +3317,7 @@ def analyze_pdf_with_gemini(pdf_bytes: bytes, filename: str, question: str = "")
 def answer_document_question(source_text: str, question: str) -> str:
     """Answer from relevant passages selected across the entire extracted document."""
     if groq is None:
-        raise RuntimeError("کلید GROQ_API_KEY در تنظیمات Render تعریف نشده است.")
+        raise RuntimeError("اتصال هوش مصنوعی متن در Render تنظیم نشده است؛ AI_PROVIDER و کلیدهای سرویس را بررسی کن.")
     if not source_text.strip() or not question.strip():
         raise ValueError("متن سند و سؤال را وارد کن.")
     context = select_relevant_document_chunks(source_text, question, max_chunks=5, chunk_size=6500)
@@ -4541,9 +4590,10 @@ def render_app_settings() -> None:
     st.caption(f"نسخه برنامه: {APP_VERSION} · نسخه کد: {os.path.getsize(__file__):,} بایت")
     st.subheader("وضعیت سرویس‌ها")
     status = [
-        {"سرویس": "هوش مصنوعی Groq", "وضعیت": "متصل" if groq else "نیازمند تنظیم کلید GROQ_API_KEY"},
+        {"سرویس": f"هوش مصنوعی متن ({AI_PROVIDER_LABEL})", "وضعیت": "متصل" if groq else ("تنظیمات ناقص؛ کلید، آدرس و مدل را بررسی کن" if AI_PROVIDER == "openai-compatible" else "نیازمند GROQ_API_KEY")},
+        {"سرویس": "تبدیل صوت به متن (Groq Whisper)", "وضعیت": "متصل" if groq_audio else "نیازمند GROQ_API_KEY"},
         {"سرویس": "پایگاه داده Supabase", "وضعیت": "متصل" if supabase else "نیازمند تنظیم SUPABASE_URL و SUPABASE_ANON_KEY"},
-        {"سرویس": "تحلیل تصویر", "وضعیت": "مدل تنظیم شده" if GROQ_VISION_MODEL else "مدل بینایی تنظیم نشده"},
+        {"سرویس": "تحلیل تصویر با مدل متنی", "وضعیت": "مدل بینایی تنظیم شده" if GROQ_VISION_MODEL else "مدل بینایی تنظیم نشده"},
         {"سرویس": "تصویرسازی عمومی", "وضعیت": "وابسته به دسترسی شبکه و سرویس عمومی"},
         {"سرویس": "داده بازار آموزشی", "وضعیت": "وابسته به دسترسی CoinGecko"},
     ]
@@ -4569,13 +4619,14 @@ def render_app_settings() -> None:
 
     st.subheader("اتصال موتورهای هوش مصنوعی")
     integration_rows = [
-        {"سرویس": "Groq متن", "وضعیت": "فعال" if GROQ_API_KEY else "نیازمند GROQ_API_KEY"},
-        {"سرویس": "Groq Vision", "وضعیت": "فعال" if GROQ_VISION_MODEL else "نیازمند GROQ_VISION_MODEL"},
+        {"سرویس": f"موتور متن: {AI_PROVIDER_LABEL}", "وضعیت": "فعال" if groq else "تنظیم نشده یا تنظیمات ناقص"},
+        {"سرویس": "مدل بینایی موتور متن", "وضعیت": "فعال" if GROQ_VISION_MODEL else "اختیاری؛ مدل بینایی جداگانه لازم است"},
+        {"سرویس": "Groq Whisper برای صوت", "وضعیت": "فعال" if groq_audio else "نیازمند GROQ_API_KEY"},
         {"سرویس": "Gemini تصویر و تحلیل بصری PDF", "وضعیت": "فعال" if GEMINI_API_KEY else "اختیاری؛ نیازمند GEMINI_API_KEY"},
         {"سرویس": "Supabase", "وضعیت": "فعال" if db_ready() else "اتصال تنظیم نشده"},
     ]
     st.dataframe(integration_rows, use_container_width=True, hide_index=True)
-    st.caption(f"مدل تصویر Gemini: {GEMINI_IMAGE_MODEL} · مدل تحلیل سند: {GEMINI_DOC_MODEL}. کلیدها فقط از Environment Variables خوانده می‌شوند؛ مقدار محرمانه آن‌ها در صفحه نمایش داده نمی‌شود.")
+    st.caption(f"موتور متن: {AI_PROVIDER_LABEL} · مدل متن: {GROQ_MODEL} · مدل تصویر Gemini: {GEMINI_IMAGE_MODEL} · مدل تحلیل سند: {GEMINI_DOC_MODEL}. کلیدها فقط از Environment Variables خوانده می‌شوند؛ مقدار محرمانه آن‌ها نمایش داده نمی‌شود.")
 
     st.subheader("وضعیت نشست فعلی")
     metrics = [
