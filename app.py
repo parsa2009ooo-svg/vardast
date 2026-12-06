@@ -66,7 +66,7 @@ st.set_page_config(
 )
 
 APP_NAME = "ور دست"
-APP_VERSION = "Ultimate Studio 4.1"
+APP_VERSION = "Ultimate Studio 5.0"
 CREATOR = "سید محمد پارسا حسینی"
 MAX_PDF_BYTES = 30 * 1024 * 1024
 MAX_TEXT_BYTES = 20 * 1024 * 1024
@@ -113,6 +113,13 @@ else:
     AI_VISION_MODEL = GROQ_VISION_MODEL
     AI_TRANSCRIPTION_MODEL = "whisper-large-v3-turbo"
     AI_KEY_ENV = "GROQ_API_KEY"
+
+# Optional comma-separated model IDs supported by the selected provider endpoint.
+# The primary model remains the safe default; additional IDs are only used when configured.
+AI_MODEL_OPTIONS = [AI_MODEL] + [
+    item.strip() for item in os.getenv("AI_MODEL_OPTIONS", "").split(",")
+    if item.strip() and item.strip() != AI_MODEL
+]
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_IMAGE_MODEL = os.getenv("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image").strip()
@@ -179,6 +186,54 @@ div[data-testid="stChatMessage"] {{
 hr {{border-color:rgba(255,255,255,.10)!important;}}
 </style>
 """,
+    unsafe_allow_html=True,
+)
+
+
+# Vardast premium visual layer (keeps all original app workflows intact).
+if "vd_theme" not in st.session_state:
+    st.session_state["vd_theme"] = "تیره"
+
+st.markdown(
+    """
+    <style>
+    :root {--vd-accent:#8b7cff;--vd-accent2:#31c6b3;--vd-card:rgba(22,27,48,.84);}
+    .stApp {background-image:radial-gradient(ellipse at 12% 0%,rgba(108,91,255,.15),transparent 36%),
+      radial-gradient(ellipse at 88% 12%,rgba(31,190,175,.10),transparent 30%),
+      linear-gradient(145deg,#090d19 0%,#10162a 52%,#0b1020 100%)!important;
+      background-attachment:fixed!important;}
+    .block-container {max-width:1500px;padding-top:1.15rem;padding-bottom:3rem;}
+    .hero {border:1px solid rgba(164,155,255,.22)!important;border-radius:26px!important;
+      background:linear-gradient(118deg,rgba(35,39,76,.96),rgba(31,48,82,.94) 56%,rgba(20,83,91,.90))!important;
+      box-shadow:0 18px 55px rgba(0,0,0,.26),inset 0 1px rgba(255,255,255,.06)!important;}
+    div[data-testid="stSidebar"] {background:linear-gradient(180deg,#0b1020,#11182c)!important;
+      border-right:1px solid rgba(255,255,255,.07);}
+    div[data-testid="stChatMessage"] {border-radius:20px!important;
+      border:1px solid rgba(157,166,210,.15)!important;
+      background:linear-gradient(145deg,rgba(27,34,58,.92),rgba(19,26,45,.92))!important;
+      box-shadow:0 8px 26px rgba(0,0,0,.12);}
+    .stButton>button,.stDownloadButton>button,.stFormSubmitButton>button {
+      border-radius:13px!important;border:1px solid rgba(160,151,255,.22)!important;
+      transition:all .18s ease!important;font-weight:600!important;}
+    .stButton>button:hover,.stDownloadButton>button:hover {border-color:#9b8cff!important;
+      transform:translateY(-1px);box-shadow:0 7px 22px rgba(110,95,255,.18);}
+    .vd-kicker {font-size:.78rem;letter-spacing:.08em;color:#a9a2ff;font-weight:700}
+    .vd-title {font-size:1.55rem;font-weight:800;color:#f5f6ff;margin:.25rem 0}
+    .vd-subtitle {color:#aab4ce;font-size:.92rem;margin-bottom:1.2rem}
+    .vd-card {background:linear-gradient(145deg,rgba(28,36,62,.88),rgba(17,24,43,.9));
+      border:1px solid rgba(161,170,215,.15);border-radius:19px;padding:1rem 1.1rem;
+      box-shadow:0 10px 28px rgba(0,0,0,.13);margin:.35rem 0;}
+    .vd-chip {display:inline-block;padding:.27rem .68rem;border-radius:999px;
+      border:1px solid rgba(150,139,255,.28);background:rgba(126,108,255,.10);
+      color:#d7d1ff;font-size:.78rem;margin:.12rem}
+    .vd-light .stApp {background:#f4f6fc!important;color:#18213a!important}
+    .vd-light div[data-testid="stSidebar"] {background:#edf0fa!important}
+    .vd-light div[data-testid="stChatMessage"],.vd-light .vd-card {background:#fff!important;color:#18213a!important}
+    .vd-light .vd-title {color:#18213a}
+    @media(max-width:700px){.block-container{padding-left:1rem;padding-right:1rem}
+      .hero{padding:1.1rem!important}.hero h1{font-size:1.55rem!important}}
+    </style>
+    """,
     unsafe_allow_html=True,
 )
 
@@ -251,10 +306,20 @@ DEFAULTS = {
     "tutor_subject": "جامعه‌شناسی", "tutor_level": "معمولی",
     "tools70_favorites": [], "last_document_meta": {},
     "app_notice_dismissed": False,
+    "vd_theme": "تیره", "vd_prompt_result": "", "vd_music_prompt": "",
+    "vd_agent_result": "", "vd_workflow_result": "", "vd_tasks": [],
+    "vd_reminders": [], "vd_model_mode": "متعادل",
 }
 for key, value in DEFAULTS.items():
     if key not in st.session_state:
         st.session_state[key] = copy.deepcopy(value)
+
+if st.session_state.get("vd_theme") == "روشن":
+    st.markdown("<style>.stApp{background:#f4f6fc!important;color:#18213a!important} "
+                "div[data-testid='stSidebar']{background:#edf0fa!important} "
+                "div[data-testid='stChatMessage']{background:#fff!important;color:#18213a!important} "
+                ".vd-title{color:#18213a!important}.vd-subtitle{color:#58627b!important}</style>",
+                unsafe_allow_html=True)
 
 
 def current_user_id() -> Optional[str]:
@@ -558,7 +623,7 @@ def ask_ai(prompt: str, uploaded_image: Any = None, extra_text: str = "") -> str
         raise RuntimeError("موتور هوش مصنوعی انتخاب‌شده متصل نیست؛ کلید API و تنظیم AI_PROVIDER را بررسی کن.")
     if uploaded_image and not AI_VISION_MODEL:
         raise RuntimeError("برای تحلیل تصویر، مدل بینایی سازگار را در متغیر ONEXAI_VISION_MODEL یا GROQ_VISION_MODEL تنظیم کن.")
-    model = AI_VISION_MODEL if uploaded_image else AI_MODEL
+    model = AI_VISION_MODEL if uploaded_image else st.session_state.get("vd_selected_model", AI_MODEL)
     if extra_text.strip() and len(extra_text) > 22000:
         extra_text = select_relevant_document_chunks(extra_text, prompt, max_chunks=5)
     messages = build_context(extra_text)
@@ -1197,6 +1262,11 @@ def render_sidebar() -> None:
                 "🧩 دستیارهای کاربردی",
                 "🚀 مرکز ۳۵۵ ابزار",
                 "₿ آزمایشگاه رمزارز",
+                "🎵 استودیوی موسیقی",
+                "🪄 آزمایشگاه پرامپت",
+                "🤖 سازنده دستیار",
+                "🧬 گردش‌کار چندعاملی",
+                "🗓️ مدیر شخصی",
                 "⚙️ تنظیمات و سلامت سیستم",
             ],
             key="app_section",
@@ -1253,6 +1323,18 @@ def render_sidebar() -> None:
                     safe_rerun()
 
         st.divider()
+        with st.expander("🧠 انتخاب موتور و مدل", expanded=False):
+            st.caption(f"ارائه‌دهنده فعال: {AI_PROVIDER_LABEL}")
+            st.session_state["vd_selected_model"] = st.selectbox(
+                "مدل متنی",
+                AI_MODEL_OPTIONS,
+                index=AI_MODEL_OPTIONS.index(st.session_state.get("vd_selected_model", AI_MODEL))
+                if st.session_state.get("vd_selected_model", AI_MODEL) in AI_MODEL_OPTIONS else 0,
+                key="vd_model_picker",
+                help="برای افزودن مدل‌های دیگر، شناسه مدل‌های سازگار را با کاما در متغیر AI_MODEL_OPTIONS در Render وارد کن."
+            )
+            st.caption("این انتخاب فقط بین مدل‌های تعریف‌شده برای همین ارائه‌دهنده جابه‌جا می‌شود؛ کلید یا سرویس تازه‌ای ساخته نمی‌شود.")
+
         with st.expander("🎛 تنظیمات پاسخ", expanded=False):
             tones = ["دوستانه و روشن", "رسمی", "آموزشی و مرحله‌به‌مرحله", "خلاصه و مستقیم", "خلاق و ایده‌پرداز"]
             st.session_state.tone = st.selectbox("لحن پاسخ", tones, index=tones.index(st.session_state.tone) if st.session_state.tone in tones else 0)
@@ -3011,7 +3093,7 @@ def advanced_ai(prompt: str, temperature: float = 0.25, max_tokens: int = 2600) 
     if groq is None:
         raise RuntimeError("اتصال موتور هوش مصنوعی در Render تنظیم نشده است؛ کلید API و AI_PROVIDER را بررسی کن.")
     result = groq.chat.completions.create(
-        model=AI_MODEL,
+        model=st.session_state.get("vd_selected_model", AI_MODEL),
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT + "\nخروجی را دقیق، کاربردی و قابل استفاده ارائه کن. اگر چیزی قطعی نیست، مشخص کن."},
             {"role": "user", "content": prompt[:24000]},
@@ -4908,6 +4990,249 @@ def render_game_studio() -> None:
 
 
 # ============================================================
+# 20.6 NEW CREATIVE + PRODUCTIVITY WORKSPACES
+# ============================================================
+
+def _vd_studio_head(icon: str, title: str, subtitle: str) -> None:
+    st.markdown(
+        f'<div class="vd-kicker">VARDAST CREATIVE SUITE</div>'
+        f'<div class="vd-title">{icon} {title}</div>'
+        f'<div class="vd-subtitle">{subtitle}</div>',
+        unsafe_allow_html=True,
+    )
+
+
+def render_music_studio() -> None:
+    """Music prompt design studio. Generation is intentionally not faked without a configured provider."""
+    _vd_studio_head("🎵", "استودیوی موسیقی", "ایده‌ات را به یک بریف موسیقی دقیق و آمادهٔ استفاده در موتورهای تولید موسیقی تبدیل کن.")
+    st.info("در این نسخه، ساخت حرفه‌ای پرامپت، تنظیم سبک و خروجی متنی فعال است. تولید و پخش واقعی موسیقی به اتصال یک سرویس تولید موسیقی نیاز دارد؛ دکمهٔ نمایشی یا فایل صوتی ساختگی ارائه نمی‌کنیم.")
+    a, b = st.columns(2)
+    with a:
+        genre = st.selectbox("سبک موسیقی", [
+            "بندری", "هاوس", "دیپ هاوس", "تکنو", "ترنس", "پاپ", "هیپ‌هاپ",
+            "لوفای", "کلاسیک", "سینمایی", "سنتی ایرانی", "الکترونیک تجربی", "ترکیبی"
+        ], key="vd_music_genre")
+        mood = st.selectbox("حال‌وهوا", ["انرژی‌بخش", "شاد و جشن‌محور", "آرام و احساسی", "حماسی", "مرموز", "نوستالژیک", "متمرکز و مینیمال"], key="vd_music_mood")
+        instrumental = st.selectbox("نوع قطعه", ["کاملاً بی‌کلام", "با آواز", "ترکیبی با وکال محدود"], key="vd_music_vocal")
+    with b:
+        tempo = st.select_slider("سرعت (BPM)", options=[60, 75, 90, 100, 110, 120, 124, 128, 132, 140, 150, 160], value=124, key="vd_music_bpm")
+        duration = st.selectbox("مدت تقریبی", ["۳۰ ثانیه", "۱ دقیقه", "۲ دقیقه", "۳ دقیقه", "۴ دقیقه"], key="vd_music_duration")
+        instruments = st.text_input("سازها و صداهای دلخواه", placeholder="مثلاً نی، دف، سینتی‌سایزر گرم، بیس عمیق", key="vd_music_instruments")
+    idea = st.text_area("موضوع یا تصویر ذهنی قطعه", height=110, placeholder="مثلاً موسیقی پرانرژی برای غروب ساحل جنوب، با حس جشن و ریتم رقص...", key="vd_music_idea")
+    avoid = st.text_input("مواردی که نباید در موسیقی باشد (اختیاری)", placeholder="مثلاً صدای جمعیت، دیستورشن شدید، وکال", key="vd_music_avoid")
+    presets = {
+        "بندری": "Persian southern Bandari groove, lively hand percussion, rhythmic bass, festive coastal energy",
+        "هاوس": "Modern house music, four-on-the-floor groove, warm bassline, polished club mix",
+        "دیپ هاوس": "Deep house, mellow atmospheric pads, rounded bass, subtle percussion, sophisticated groove",
+        "تکنو": "Driving techno pulse, hypnotic synth patterns, tight kick, evolving textures",
+        "ترنس": "Uplifting trance, emotional arpeggios, expansive pads, melodic build and release",
+        "پاپ": "Contemporary pop production, memorable melodic hook, clean arrangement and polished mix",
+        "هیپ‌هاپ": "Modern hip-hop instrumental, expressive drum groove, deep bass and atmospheric sample textures",
+        "لوفای": "Lo-fi instrumental, mellow dusty drums, warm keys, gentle vinyl-like texture",
+        "کلاسیک": "Orchestral classical arrangement, expressive strings, piano and dynamic acoustic performance",
+        "سینمایی": "Cinematic instrumental score, evolving orchestral layers, emotional arc and spacious sound design",
+        "سنتی ایرانی": "Persian traditional instrumental, nuanced acoustic timbres, modal melodic phrasing and tasteful percussion",
+        "الکترونیک تجربی": "Experimental electronic sound design, evolving textures, unusual rhythmic details",
+        "ترکیبی": "A coherent fusion of selected musical traditions with a unified rhythm and sound palette",
+    }
+    if st.button("✨ ساخت پرامپت حرفه‌ای موسیقی", type="primary", use_container_width=True, key="vd_music_make"):
+        if not idea.strip():
+            st.warning("موضوع قطعه را بنویس.")
+        else:
+            prompt = (
+                f"{presets[genre]}. Mood: {mood}. Format: {instrumental}. "
+                f"Tempo: {tempo} BPM. Duration: {duration}. "
+                f"Instrumentation: {instruments or 'choose instruments that fit the genre'}. "
+                f"Concept: {idea.strip()}. "
+                f"Exclude: {avoid or 'no unwanted elements'}. "
+                "Create a coherent arrangement with a clear intro, development, transitions and satisfying ending. "
+                "High-quality balanced mix, controlled dynamics, clean low end, no clipping."
+            )
+            if instrumental == "کاملاً بی‌کلام":
+                prompt += " Instrumental only, absolutely no vocals, no spoken words."
+            st.session_state.vd_music_prompt = prompt
+    if st.session_state.get("vd_music_prompt"):
+        st.markdown("#### پرامپت آمادهٔ تولید")
+        st.code(st.session_state.vd_music_prompt, language="text")
+        st.download_button("⬇️ دریافت پرامپت موسیقی", st.session_state.vd_music_prompt,
+                           file_name="vardast_music_prompt.txt", mime="text/plain",
+                           use_container_width=True, key="vd_music_download")
+        st.caption("این متن را می‌توانی در یک سرویس تولید موسیقی وارد کنی. ور دست هنوز به سرویس تولید موسیقی متصل نیست.")
+
+
+def render_prompt_lab() -> None:
+    _vd_studio_head("🪄", "آزمایشگاه پرامپت", "ایدهٔ خام را به دستور دقیق، ساختاریافته و قابل استفاده برای مدل‌های هوش مصنوعی تبدیل کن.")
+    c1, c2 = st.columns(2)
+    with c1:
+        target = st.selectbox("پرامپت برای", ["دستیار متنی", "تصویرسازی", "موسیقی", "ویدئو", "برنامه‌نویسی", "تحقیق و تحلیل", "آموزش"], key="vd_prompt_target")
+        language = st.selectbox("زبان خروجی", ["فارسی", "انگلیسی", "دو زبانه"], key="vd_prompt_lang")
+    with c2:
+        detail = st.selectbox("سطح جزئیات", ["استاندارد", "حرفه‌ای و دقیق", "بسیار پیشرفته"], key="vd_prompt_detail")
+        format_out = st.selectbox("قالب خروجی", ["پرامپت ساده", "پرامپت با بخش‌بندی", "پرامپت به همراه معیار ارزیابی"], key="vd_prompt_format")
+    idea = st.text_area("ایده یا درخواست خام", height=150, key="vd_prompt_idea", placeholder="دقیقاً توضیح بده چه نتیجه‌ای می‌خواهی...")
+    constraints = st.text_area("محدودیت‌ها و ترجیحات", height=90, key="vd_prompt_constraints", placeholder="مخاطب، لحن، سبک، اندازه، فناوری، موارد ممنوع و...")
+    if st.button("🚀 مهندسی پرامپت", type="primary", use_container_width=True, key="vd_prompt_run"):
+        if not idea.strip():
+            st.warning("ابتدا ایده را وارد کن.")
+        else:
+            task = f"""به‌عنوان متخصص مهندسی پرامپت، درخواست خام را به پرامپتی دقیق و قابل اجرا تبدیل کن.
+حوزه: {target}
+زبان: {language}
+جزئیات: {detail}
+قالب: {format_out}
+درخواست خام:
+{idea}
+محدودیت‌ها:
+{constraints or 'محدودیت اضافه‌ای اعلام نشده'}
+قواعد: هدف را حفظ کن؛ جزئیات ضروری را شفاف کن؛ فرض ساختگی نساز؛ معیار موفقیت و قالب خروجی را مشخص کن؛ اگر اطلاعاتی واقعاً ضروری نیست سؤال اضافه نپرس. فقط پرامپت نهایی و در صورت نیاز یک بخش کوتاه «نکته استفاده» را ارائه بده."""
+            try:
+                with st.spinner("در حال مهندسی پرامپت..."):
+                    st.session_state.vd_prompt_result = advanced_ai(task, 0.25, 3000)
+            except Exception as exc:
+                show_error("ساخت پرامپت ناموفق بود", exc)
+    if st.session_state.get("vd_prompt_result"):
+        st.markdown("#### نتیجه")
+        st.markdown(st.session_state.vd_prompt_result)
+        st.download_button("⬇️ دریافت پرامپت", st.session_state.vd_prompt_result,
+                           file_name="vardast_prompt.txt", mime="text/plain",
+                           use_container_width=True, key="vd_prompt_download")
+
+
+def render_agent_builder() -> None:
+    _vd_studio_head("🤖", "سازنده دستیار هوشمند", "رفتار، نقش و دستورالعمل یک دستیار تخصصی را طراحی و آزمایش کن.")
+    c1, c2 = st.columns(2)
+    with c1:
+        name = st.text_input("نام دستیار", placeholder="مثلاً تحلیل‌گر بازار کتاب", key="vd_agent_name")
+        role = st.selectbox("نقش", ["معلم خصوصی", "برنامه‌نویس", "پژوهشگر", "مدیر پروژه", "نویسنده و ویراستار", "تحلیل‌گر داده", "دستیار عمومی", "نقش سفارشی"], key="vd_agent_role")
+    with c2:
+        tone = st.selectbox("لحن", ["حرفه‌ای", "دوستانه", "آموزشی", "خلاصه و دقیق"], key="vd_agent_tone")
+        autonomy = st.selectbox("سطح ابتکار", ["فقط طبق درخواست", "پیشنهاددهنده", "فعال در پیشنهاد گام بعد"], key="vd_agent_autonomy")
+    mission = st.text_area("مأموریت و کارهایی که انجام می‌دهد", height=120, key="vd_agent_mission")
+    rules = st.text_area("قوانین، محدودیت‌ها و منابع مجاز", height=100, key="vd_agent_rules")
+    if st.button("🧩 طراحی دستورالعمل دستیار", type="primary", use_container_width=True, key="vd_agent_build"):
+        if not mission.strip():
+            st.warning("مأموریت دستیار را مشخص کن.")
+        else:
+            prompt = f"""یک System Prompt باکیفیت برای دستیار زیر بنویس.
+نام: {name or 'دستیار ور دست'}
+نقش: {role}
+لحن: {tone}
+ابتکار: {autonomy}
+مأموریت: {mission}
+قوانین: {rules or 'صداقت، دقت، حفظ حریم خصوصی و اعلام محدودیت‌ها'}
+خروجی شامل هویت، مأموریت، روش کار، قالب پاسخ، مدیریت ابهام، کنترل کیفیت و محدودیت‌های ایمنی باشد. دستورها روشن و بدون تناقض باشند."""
+            try:
+                with st.spinner("در حال طراحی دستیار..."):
+                    st.session_state.vd_agent_result = advanced_ai(prompt, 0.25, 3000)
+            except Exception as exc:
+                show_error("طراحی دستیار ناموفق بود", exc)
+    if st.session_state.get("vd_agent_result"):
+        st.markdown("#### دستورالعمل آماده")
+        st.code(st.session_state.vd_agent_result, language="text")
+        st.download_button("⬇️ دریافت مشخصات دستیار", st.session_state.vd_agent_result,
+                           file_name="vardast_agent_system_prompt.txt", mime="text/plain",
+                           use_container_width=True, key="vd_agent_download")
+        st.caption("این ابزار دستورالعمل دستیار را طراحی می‌کند؛ اجرای خودکار یا اتصال به برنامه‌های بیرونی فعال نشده است.")
+
+
+def render_multi_agent_workflow() -> None:
+    _vd_studio_head("🧬", "گردش‌کار چندعاملی", "یک پروژه را به نقش‌های تخصصی تقسیم کن و خروجی مرحله‌ای بگیر.")
+    project = st.text_area("هدف پروژه", height=110, key="vd_flow_project", placeholder="مثلاً طراحی یک دوره آموزشی از تحقیق تا محتوای نهایی...")
+    roles = st.multiselect("عامل‌های پروژه", ["برنامه‌ریز", "پژوهشگر", "متخصص موضوع", "نویسنده", "منتقد کیفیت", "طراح ارائه", "خلاصه‌ساز"], default=["برنامه‌ریز", "پژوهشگر", "نویسنده", "منتقد کیفیت"], key="vd_flow_roles")
+    output = st.selectbox("خروجی نهایی", ["گزارش ساختاریافته", "طرح اجرایی", "محتوای آموزشی", "پیشنهاد محصول", "برنامه پروژه"], key="vd_flow_output")
+    if st.button("▶️ اجرای گردش‌کار شبیه‌سازی‌شده", type="primary", use_container_width=True, key="vd_flow_run"):
+        if not project.strip() or not roles:
+            st.warning("هدف پروژه و دست‌کم یک نقش را مشخص کن.")
+        else:
+            prompt = f"""پروژه را با رویکرد چندعاملیِ مرحله‌ای تحلیل کن.
+هدف: {project}
+نقش‌ها به ترتیب: {', '.join(roles)}
+نوع خروجی: {output}
+برای هر نقش، تحلیل مستقل کوتاه و خروجی قابل تحویل بنویس؛ سپس منتقد کیفیت تناقض‌ها، شکاف‌ها و فرض‌های بی‌پشتوانه را مشخص کند؛ در پایان یک خروجی یکپارچه، مراحل بعدی و موارد نیازمند تأیید انسانی ارائه بده. وانمود نکن عامل‌های مستقل یا سرویس‌های جداگانه واقعاً اجرا شده‌اند؛ این یک گردش‌کار هماهنگ‌شده در یک درخواست مدل است."""
+            try:
+                with st.spinner("در حال اجرای مراحل گردش‌کار..."):
+                    st.session_state.vd_workflow_result = advanced_ai(prompt, 0.3, 5000)
+            except Exception as exc:
+                show_error("اجرای گردش‌کار ناموفق بود", exc)
+    if st.session_state.get("vd_workflow_result"):
+        st.markdown("#### خروجی گردش‌کار")
+        st.markdown(st.session_state.vd_workflow_result)
+        st.download_button("⬇️ دریافت گزارش گردش‌کار", st.session_state.vd_workflow_result,
+                           file_name="vardast_workflow_report.txt", mime="text/plain",
+                           use_container_width=True, key="vd_flow_download")
+
+
+def render_personal_manager() -> None:
+    _vd_studio_head("🗓️", "مدیر شخصی", "کارها، برنامه روزانه و یادآورها را در یک نمای ساده مدیریت کن.")
+    st.info("اطلاعات این مدیر در نشست فعلی مرورگر نگهداری می‌شود و هنوز به پایگاه داده متصل نیست؛ برای یادآوری خودکار حتی وقتی برنامه بسته است، اتصال اعلان/زمان‌بندی سروری لازم است.")
+    with st.form("vd_task_form", clear_on_submit=True):
+        task = st.text_input("عنوان کار", placeholder="مثلاً مرور درس جامعه‌شناسی")
+        due = st.text_input("زمان یا تاریخ", placeholder="مثلاً امروز ساعت ۱۸ یا جمعه")
+        priority = st.selectbox("اولویت", ["معمولی", "مهم", "فوری"])
+        submitted = st.form_submit_button("＋ افزودن کار", use_container_width=True)
+    if submitted:
+        if task.strip():
+            st.session_state.vd_tasks.append({"task": task.strip(), "due": due.strip(), "priority": priority, "done": False})
+            st.success("کار به فهرست این نشست اضافه شد.")
+        else:
+            st.warning("عنوان کار را وارد کن.")
+    tasks = st.session_state.get("vd_tasks", [])
+    if tasks:
+        st.markdown("#### فهرست کارها")
+        for idx, item in enumerate(tasks):
+            c1, c2, c3 = st.columns([5, 2, 1])
+            with c1:
+                st.write(("✅ " if item.get("done") else "▫️ ") + item["task"])
+                st.caption(f"{item.get('due') or 'بدون زمان'} · اولویت: {item.get('priority','معمولی')}")
+            with c2:
+                if st.button("تکمیل / بازگردانی", key=f"vd_task_done_{idx}"):
+                    item["done"] = not item.get("done", False)
+                    st.rerun()
+            with c3:
+                if st.button("حذف", key=f"vd_task_del_{idx}"):
+                    tasks.pop(idx)
+                    st.rerun()
+        st.download_button("⬇️ خروجی فهرست کارها", json.dumps(tasks, ensure_ascii=False, indent=2),
+                           file_name="vardast_tasks.json", mime="application/json",
+                           use_container_width=True, key="vd_tasks_export")
+    else:
+        st.caption("هنوز کاری اضافه نشده است.")
+    st.markdown("#### برنامه‌ریز هوشمند")
+    planning = st.text_area("برنامه یا هدفی که می‌خواهی زمان‌بندی شود", height=100, key="vd_plan_text")
+    if st.button("✨ پیشنهاد برنامه", use_container_width=True, key="vd_plan_run"):
+        if planning.strip():
+            try:
+                with st.spinner("در حال چیدن برنامه..."):
+                    st.session_state.vd_plan_result = advanced_ai(
+                        "یک برنامه واقع‌بینانه و منعطف با بازه‌های زمانی، استراحت و اولویت‌بندی بساز. هدف:\n" + planning,
+                        0.25, 2200
+                    )
+            except Exception as exc:
+                show_error("ساخت برنامه ناموفق بود", exc)
+        else:
+            st.warning("هدفت را بنویس.")
+    if st.session_state.get("vd_plan_result"):
+        st.markdown(st.session_state.vd_plan_result)
+
+
+def render_account_security() -> None:
+    st.subheader("امنیت حساب")
+    st.caption("برای تغییر رمز، یک پیوند بازیابی به ایمیل حساب ارسال می‌شود. قابلیت ارسال به پیکربندی درست ایمیل در Supabase وابسته است.")
+    email = current_email()
+    st.write(f"ایمیل حساب: **{email}**")
+    if st.button("✉️ ارسال پیوند بازیابی رمز", key="vd_password_reset", use_container_width=True):
+        if not supabase or not email or email == "کاربر":
+            st.error("اتصال حساب یا ایمیل معتبر در دسترس نیست.")
+        else:
+            try:
+                supabase.auth.reset_password_for_email(email)
+                st.success("در صورت فعال بودن سرویس ایمیل Supabase، پیوند بازیابی برای ایمیل حساب ارسال شد.")
+            except Exception as exc:
+                show_error("ارسال پیوند بازیابی ناموفق بود", exc)
+
+
+
+# ============================================================
 # 21. MAIN
 # ============================================================
 
@@ -4971,8 +5296,24 @@ def main() -> None:
     if st.session_state.app_section == "₿ آزمایشگاه رمزارز":
         render_crypto_lab()
         return
+    if st.session_state.app_section == "🎵 استودیوی موسیقی":
+        render_music_studio()
+        return
+    if st.session_state.app_section == "🪄 آزمایشگاه پرامپت":
+        render_prompt_lab()
+        return
+    if st.session_state.app_section == "🤖 سازنده دستیار":
+        render_agent_builder()
+        return
+    if st.session_state.app_section == "🧬 گردش‌کار چندعاملی":
+        render_multi_agent_workflow()
+        return
+    if st.session_state.app_section == "🗓️ مدیر شخصی":
+        render_personal_manager()
+        return
     if st.session_state.app_section == "⚙️ تنظیمات و سلامت سیستم":
         render_app_settings()
+        render_account_security()
         return
 
     if not st.session_state.active_chat:
