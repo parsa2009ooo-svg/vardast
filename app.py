@@ -45,7 +45,7 @@ import requests
 import streamlit as st
 import streamlit.components.v1 as components
 try:
-    from streamlit_cookies_manager import EncryptedCookieManager
+    from st_cookies_manager import EncryptedCookieManager
 except Exception:
     EncryptedCookieManager = None
 from gtts import gTTS
