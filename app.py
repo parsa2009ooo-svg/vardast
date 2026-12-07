@@ -71,7 +71,7 @@ st.set_page_config(
 )
 
 APP_NAME = "ور دست"
-APP_VERSION = "Vardast 6.0 | Workspace Edition"
+APP_VERSION = "Vardast 6.1 | Blue Workspace"
 CREATOR = "سید محمد پارسا حسینی"
 MAX_PDF_BYTES = 30 * 1024 * 1024
 MAX_TEXT_BYTES = 20 * 1024 * 1024
@@ -141,28 +141,120 @@ PERSEPOLIS_IMAGE = (
 
 st.markdown(
     """
+
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap');
-:root{--vd-bg:#0d0f12;--vd-panel:#171a1f;--vd-panel2:#20242a;--vd-line:#2b3038;--vd-text:#f2f3f5;--vd-muted:#a4a9b2;--vd-accent:#d8b27c;}
-html,body,[class*="css"]{font-family:'Vazirmatn',sans-serif!important}
-.stApp{background:#0d0f12!important;color:var(--vd-text)!important}
-.block-container{max-width:1180px;padding-top:1rem;padding-bottom:7rem}
-div[data-testid="stSidebar"]{background:#12151a!important;border-right:1px solid #252a31}
-.hero{background:linear-gradient(135deg,#1c2026,#121519)!important;border:1px solid #303640!important;border-radius:23px!important;padding:1.35rem 1.5rem!important;margin-bottom:1.15rem!important}
-.hero h1{font-size:1.75rem!important;font-weight:800!important;color:#fff!important}.hero p{color:#b7bdc7!important}
-div[data-testid="stChatMessage"],.vd-panel{background:#171a1f!important;border:1px solid #2a3038!important;border-radius:18px!important}
-.stButton>button,.stDownloadButton>button,.stFormSubmitButton>button{background:#20242a!important;color:#f1f2f4!important;border:1px solid #343a44!important;border-radius:13px!important;min-height:2.55rem!important;font-weight:600!important}
-.stButton>button:hover{border-color:#b99a70!important;color:#fff!important}
-.stTextInput input,.stTextArea textarea,.stSelectbox div[data-baseweb="select"]>div{background:#171a1f!important;color:#f2f3f5!important;border-color:#343a44!important;border-radius:12px!important}
-.stTabs [data-baseweb="tab-list"]{gap:7px;background:#15181d;padding:6px;border-radius:14px}.stTabs [data-baseweb="tab"]{border-radius:10px;padding:8px 14px}
-.vd-eyebrow{font-size:.76rem;letter-spacing:.11em;color:#d4ad78;font-weight:800}.vd-heading{font-size:1.5rem;font-weight:800;margin:.25rem 0 .35rem;color:#f5f5f5}.vd-muted{color:#a7adb7;font-size:.9rem}
-.vd-card{background:linear-gradient(145deg,#1a1e24,#15181d);border:1px solid #2b3038;border-radius:18px;padding:16px 17px;min-height:105px;margin-bottom:10px}.vd-card-title{font-size:1rem;font-weight:700;color:#f5f5f5}.vd-card-desc{font-size:.82rem;color:#aab0ba;margin-top:5px}
-div[class*="st-key-vd_bottom_nav"]{position:fixed;bottom:0;left:0;right:0;z-index:999;background:rgba(17,20,24,.97);border-top:1px solid #303640;padding:8px 12px;backdrop-filter:blur(16px);box-shadow:0 -8px 25px rgba(0,0,0,.28)}
-div[class*="st-key-vd_bottom_nav"] [data-testid="stRadio"]>div{justify-content:space-around;gap:4px}
-div[class*="st-key-vd_bottom_nav"] label{font-size:.78rem!important;color:#c5cad2!important}
-@media(max-width:700px){.block-container{padding-left:12px;padding-right:12px}.hero{padding:1rem!important}.hero h1{font-size:1.45rem!important}.vd-heading{font-size:1.25rem}}
+:root {
+ --vd-bg:#0c1220; --vd-line:rgba(255,255,255,.12);
+ --vd-text:#f2f6ff; --vd-muted:#b2bfd4;
+ --vd-blue:#315c9b; --vd-blue2:#557fc2; --vd-cyan:#59b9d5;
+ --vd-panel:rgba(25,36,58,.92);
+}
+html,body,[class*="css"] {font-family:'Vazirmatn',sans-serif!important;}
+.stApp {
+ color:var(--vd-text)!important;
+ background:
+   radial-gradient(ellipse at 12% 0%,rgba(55,94,160,.24),transparent 38%),
+   linear-gradient(rgba(8,13,24,.88),rgba(8,13,24,.95)),
+   url("https://upload.wikimedia.org/wikipedia/commons/thumb/6/6f/Persepolis_24.jpg/1200px-Persepolis_24.jpg");
+ background-size:cover;background-position:center;background-attachment:fixed;
+}
+.block-container {max-width:1460px;padding-top:1.35rem;padding-bottom:7rem;}
+.hero {
+ border:1px solid rgba(168,195,245,.22)!important;border-radius:26px!important;
+ padding:1.65rem 1.8rem!important;margin-bottom:1.25rem!important;
+ background:linear-gradient(120deg,rgba(24,33,63,.98) 0%,rgba(38,63,112,.97) 58%,rgba(49,92,131,.96) 100%)!important;
+ box-shadow:0 18px 48px rgba(0,0,0,.30),inset 0 1px rgba(255,255,255,.06)!important;
+}
+.hero h1 {font-size:2.1rem!important;font-weight:800!important;margin:0;color:#fff!important;}
+.hero p {margin:.5rem 0 0;color:#e5edff!important;line-height:1.8}
+div[data-testid="stSidebar"] {
+ background:linear-gradient(180deg,rgba(10,16,29,.99),rgba(16,27,48,.98))!important;
+ border-right:1px solid rgba(160,184,225,.12);
+}
+div[data-testid="stChatMessage"] {
+ background:linear-gradient(145deg,rgba(28,42,66,.94),rgba(19,30,50,.94))!important;
+ border:1px solid rgba(180,198,231,.14)!important;border-radius:20px!important;
+ padding:1rem 1.15rem!important;margin-bottom:.9rem!important;
+ box-shadow:0 8px 26px rgba(0,0,0,.14);
+}
+.stTextInput input,.stTextArea textarea {
+ border-radius:14px!important;background:rgba(8,15,28,.78)!important;
+ color:#f5f7ff!important;border:1px solid rgba(160,184,225,.23)!important;
+ min-height:2.8rem;
+}
+.stTextArea textarea {line-height:1.85!important}
+.stSelectbox div[data-baseweb="select"]>div,
+.stMultiSelect div[data-baseweb="select"]>div {
+ background:rgba(15,24,41,.92)!important;border-color:rgba(160,184,225,.23)!important;
+ border-radius:13px!important;color:#f5f7ff!important;
+}
+.stButton>button,.stDownloadButton>button,.stFormSubmitButton>button {
+ border-radius:13px!important;border:1px solid rgba(164,190,235,.22)!important;
+ min-height:2.65rem!important;font-weight:650!important;
+ background:linear-gradient(145deg,rgba(45,67,108,.96),rgba(31,49,82,.96))!important;
+ color:#f7f9ff!important;transition:all .18s ease!important;
+}
+.stButton>button:hover,.stDownloadButton>button:hover {
+ border-color:#83b8ed!important;transform:translateY(-1px);
+ box-shadow:0 8px 22px rgba(40,105,185,.22)!important;
+}
+.stTabs [data-baseweb="tab-list"] {
+ gap:7px;background:rgba(12,20,35,.72);padding:6px;border-radius:15px;
+ border:1px solid rgba(160,184,225,.10);
+}
+.stTabs [data-baseweb="tab"] {border-radius:11px;padding:9px 15px}
+div[data-testid="stMetric"] {
+ background:linear-gradient(145deg,rgba(31,48,78,.92),rgba(19,31,52,.92));
+ border:1px solid rgba(160,184,225,.15);padding:14px;border-radius:16px;
+}
+.vd-eyebrow {font-size:.76rem;letter-spacing:.11em;color:#9fc6ff;font-weight:800}
+.vd-heading {font-size:1.55rem;font-weight:800;margin:.3rem 0 .4rem;color:#f5f8ff}
+.vd-muted {color:#b3bfd3;font-size:.91rem;line-height:1.8}
+.vd-card {
+ background:linear-gradient(145deg,rgba(31,48,78,.94),rgba(18,30,51,.96));
+ border:1px solid rgba(166,191,232,.16);border-radius:19px;
+ padding:17px 18px;min-height:112px;margin-bottom:11px;
+ box-shadow:0 10px 28px rgba(0,0,0,.15);
+}
+.vd-card-title {font-size:1rem;font-weight:750;color:#f5f8ff}
+.vd-card-desc {font-size:.84rem;color:#b5c3da;margin-top:6px;line-height:1.7}
+.vd-pill,.status-pill {
+ display:inline-block;border:1px solid rgba(120,169,255,.38);
+ background:rgba(75,126,207,.14);color:#dceaff;border-radius:999px;
+ padding:.3rem .75rem;font-size:.78rem;
+}
+div[class*="st-key-vd_bottom_nav"] {
+ position:fixed;bottom:0;left:0;right:0;z-index:999;
+ background:rgba(12,19,32,.97);border-top:1px solid rgba(151,180,228,.18);
+ padding:8px max(12px,env(safe-area-inset-left));
+ backdrop-filter:blur(18px);box-shadow:0 -8px 28px rgba(0,0,0,.32);
+}
+div[class*="st-key-vd_bottom_nav"] [data-testid="stRadio"]>div {
+ justify-content:space-around;gap:5px;
+}
+div[class*="st-key-vd_bottom_nav"] label {
+ font-size:.8rem!important;color:#d4def0!important;
+}
+div[class*="st-key-vd_bottom_nav"] [data-testid="stMarkdownContainer"] p {margin:0}
+hr {border-color:rgba(165,188,225,.14)!important}
+small,.small-muted {color:var(--vd-muted)}
+@media(max-width:900px) {
+ .block-container{padding-left:1rem;padding-right:1rem}
+ .hero{padding:1.2rem!important}
+}
+@media(max-width:600px) {
+ .block-container{padding-left:11px;padding-right:11px;padding-top:.8rem}
+ .hero h1{font-size:1.55rem!important}
+ .hero{border-radius:19px!important;padding:1rem!important}
+ .vd-heading{font-size:1.28rem}
+ .vd-card{padding:14px;min-height:100px}
+ div[data-testid="stChatMessage"]{padding:.8rem!important}
+}
 </style>
-""", unsafe_allow_html=True
+
+""",
+    unsafe_allow_html=True,
 )
 
 
@@ -360,7 +452,7 @@ def auth_screen() -> None:
         st.error("اتصال Supabase تنظیم نشده است. متغیرهای SUPABASE_URL و SUPABASE_ANON_KEY را تنظیم کن.")
         return
     if EncryptedCookieManager is None:
-        st.warning("برای ماندگاری ورود پس از بستن برنامه، بسته streamlit-cookies-manager باید در requirements.txt نصب شود.")
+        st.warning("برای ماندگاری ورود پس از بستن برنامه، بسته st-cookies-manager==0.2.1 باید در requirements.txt نصب شود.")
 
     login_tab, signup_tab = st.tabs(["🔐 ورود به حساب", "✨ ساخت حساب"])
     with login_tab:
@@ -1026,7 +1118,7 @@ def save_image_record(prompt: str, style: str, size: str) -> None:
 
 
 # ============================================================
-# 8. BOOKMARKS + FEEDBACK + KNOWLEDGE BASE    
+# 8. BOOKMARKS + FEEDBACK + KNOWLEDGE BASE
 # ============================================================
 
 def toggle_bookmark(message: dict[str, Any]) -> None:
