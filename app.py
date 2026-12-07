@@ -1026,7 +1026,7 @@ def save_image_record(prompt: str, style: str, size: str) -> None:
 
 
 # ============================================================
-# 8. BOOKMARKS + FEEDBACK + KNOWLEDGE BASE
+# 8. BOOKMARKS + FEEDBACK + KNOWLEDGE BASE    
 # ============================================================
 
 def toggle_bookmark(message: dict[str, Any]) -> None:
