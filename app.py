@@ -50,6 +50,10 @@ except Exception:
     EncryptedCookieManager = None
 from gtts import gTTS
 from openai import OpenAI
+try:
+    from anthropic import Anthropic
+except Exception:
+    Anthropic = None
 from PyPDF2 import PdfReader
 from supabase import Client, create_client
 from pptx import Presentation
@@ -71,7 +75,7 @@ st.set_page_config(
 )
 
 APP_NAME = "ور دست"
-APP_VERSION = "Vardast 6.1 | Blue Workspace"
+APP_VERSION = "Vardast 7.0 | Multi-AI Workspace"
 CREATOR = "سید محمد پارسا حسینی"
 MAX_PDF_BYTES = 30 * 1024 * 1024
 MAX_TEXT_BYTES = 20 * 1024 * 1024
@@ -105,6 +109,8 @@ ONEXAI_TRANSCRIPTION_MODEL = os.getenv("ONEXAI_TRANSCRIPTION_MODEL", "whisper-1"
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
 GROQ_VISION_MODEL = os.getenv("GROQ_VISION_MODEL", "").strip()
+ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
+ANTHROPIC_MODEL = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-5-20250929").strip()
 
 if AI_PROVIDER == "1xai":
     AI_PROVIDER_LABEL = "1xAi / DeepSeek"
@@ -263,6 +269,13 @@ small,.small-muted {color:var(--vd-muted)}
 # ============================================================
 
 @st.cache_resource
+def get_claude_client():
+    if not ANTHROPIC_API_KEY or Anthropic is None:
+        return None
+    return Anthropic(api_key=ANTHROPIC_API_KEY, timeout=90.0, max_retries=2)
+
+
+@st.cache_resource
 def get_ai_client() -> Optional[OpenAI]:
     """Create the selected OpenAI-compatible AI client with transient retries."""
     if AI_PROVIDER == "1xai":
@@ -292,6 +305,11 @@ def get_supabase_client() -> Optional[Client]:
 
 
 CLIENT_INIT_ERRORS: dict[str, str] = {}
+try:
+    claude_client = get_claude_client()
+except Exception as _claude_exc:
+    claude_client = None
+    CLIENT_INIT_ERRORS["claude"] = str(_claude_exc)[:300]
 try:
     groq = get_ai_client()  # Legacy variable name retained to avoid disturbing existing features.
 except Exception as _client_exc:
@@ -326,6 +344,8 @@ DEFAULTS = {
     "app_notice_dismissed": False,
     "vd_tab": "خانه", "vd_create_tool": "استودیوی تصویرسازی",
     "vd_open_studio_active": False, "vd_tasks": [], "vd_plan_result": "",
+    "vd_theme": "تیره", "vd_compact_ui": True, "model_choice": "موتور اصلی",
+    "vd_manager_ledger": [], "vd_manager_projects": [], "vd_manager_loaded_user": None,
 }
 for key, value in DEFAULTS.items():
     if key not in st.session_state:
@@ -693,15 +713,86 @@ def build_context(extra_text: str = "") -> list[dict[str, Any]]:
     return messages
 
 
+
+def _claude_context(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
+    system_parts, converted = [], []
+    for item in messages:
+        role, content = item.get("role"), item.get("content", "")
+        if role == "system":
+            system_parts.append(str(content))
+        elif role in ("user", "assistant"):
+            if isinstance(content, list):
+                blocks = []
+                for part in content:
+                    if part.get("type") == "text":
+                        blocks.append({"type": "text", "text": str(part.get("text", ""))})
+                    elif part.get("type") == "image_url":
+                        url = part.get("image_url", {}).get("url", "")
+                        match = re.match(r"data:(image/[\w.+-]+);base64,(.+)", url, re.S)
+                        if match:
+                            blocks.append({"type": "image", "source": {
+                                "type": "base64", "media_type": match.group(1), "data": match.group(2)}})
+                content = blocks or [{"type": "text", "text": ""}]
+            converted.append({"role": role, "content": content})
+    return "\n\n".join(system_parts), converted
+
+
+def call_claude(prompt: str, temperature: float = 0.4, max_tokens: int = 2400,
+                context_messages: Optional[list[dict[str, Any]]] = None,
+                uploaded_image: Any = None) -> str:
+    if claude_client is None:
+        if Anthropic is None:
+            raise RuntimeError("کتابخانه anthropic نصب نیست؛ requirements.txt را به‌روزرسانی کن.")
+        raise RuntimeError("برای استفاده از Claude، متغیر ANTHROPIC_API_KEY را در Render تنظیم کن.")
+    messages = list(context_messages or [])
+    if uploaded_image is not None:
+        raw = uploaded_image.getvalue()
+        if len(raw) > 15 * 1024 * 1024:
+            raise ValueError("حجم تصویر بیش از ۱۵ مگابایت است.")
+        mime = "image/jpeg"
+        try:
+            from PIL import Image
+            image_obj = Image.open(io.BytesIO(raw)).convert("RGB")
+            image_obj.thumbnail((1600, 1600))
+            optimized = io.BytesIO()
+            image_obj.save(optimized, format="JPEG", quality=82, optimize=True)
+            raw = optimized.getvalue()
+        except Exception:
+            mime = getattr(uploaded_image, "type", None) or "image/jpeg"
+            if mime not in ("image/jpeg", "image/png", "image/gif", "image/webp"):
+                raise ValueError("قالب تصویر برای Claude پشتیبانی نمی‌شود؛ تصویر JPG یا PNG ارسال کن.")
+        messages.append({"role": "user", "content": [
+            {"type": "text", "text": prompt or "این تصویر را بررسی کن."},
+            {"type": "image", "source": {"type": "base64", "media_type": mime,
+                "data": base64.b64encode(raw).decode("ascii")}}
+        ]})
+    else:
+        messages.append({"role": "user", "content": prompt})
+    system_text, api_messages = _claude_context(messages)
+    response = claude_client.messages.create(
+        model=ANTHROPIC_MODEL, max_tokens=max(256, min(int(max_tokens), 8192)),
+        temperature=max(0.0, min(float(temperature), 1.0)),
+        system=system_text or SYSTEM_PROMPT, messages=api_messages[-40:])
+    parts = [x.text for x in response.content if getattr(x, "type", "") == "text"]
+    return "\n".join(parts).strip() or "کلاد پاسخ متنی برنگرداند."
+
+
+def selected_ai_name() -> str:
+    return "Claude" if st.session_state.get("model_choice") == "Claude" else AI_PROVIDER_LABEL
+
+
 def ask_ai(prompt: str, uploaded_image: Any = None, extra_text: str = "") -> str:
-    if groq is None:
-        raise RuntimeError("موتور هوش مصنوعی انتخاب‌شده متصل نیست؛ کلید API و تنظیم AI_PROVIDER را بررسی کن.")
-    if uploaded_image and not AI_VISION_MODEL:
-        raise RuntimeError("برای تحلیل تصویر، مدل بینایی سازگار را در متغیر ONEXAI_VISION_MODEL یا GROQ_VISION_MODEL تنظیم کن.")
-    model = AI_VISION_MODEL if uploaded_image else AI_MODEL
     if extra_text.strip() and len(extra_text) > 22000:
         extra_text = select_relevant_document_chunks(extra_text, prompt, max_chunks=5)
     messages = build_context(extra_text)
+    if st.session_state.get("model_choice") == "Claude":
+        return call_claude(prompt, float(st.session_state.temperature),
+                           int(st.session_state.max_tokens), messages, uploaded_image)
+    if groq is None:
+        raise RuntimeError("موتور هوش مصنوعی انتخاب‌شده متصل نیست؛ کلید API و تنظیم AI_PROVIDER را بررسی کن.")
+    if uploaded_image and not AI_VISION_MODEL:
+        raise RuntimeError("برای تحلیل تصویر، مدل بینایی سازگار را در تنظیمات Render فعال کن.")
+    model = AI_VISION_MODEL if uploaded_image else AI_MODEL
     if uploaded_image:
         raw_image = uploaded_image.getvalue()
         if len(raw_image) > 15 * 1024 * 1024:
@@ -723,11 +814,8 @@ def ask_ai(prompt: str, uploaded_image: Any = None, extra_text: str = "") -> str
         ]})
     else:
         messages.append({"role": "user", "content": prompt})
-    result = groq.chat.completions.create(
-        model=model, messages=messages,
-        temperature=float(st.session_state.temperature),
-        max_tokens=int(st.session_state.max_tokens),
-    )
+    result = groq.chat.completions.create(model=model, messages=messages,
+        temperature=float(st.session_state.temperature), max_tokens=int(st.session_state.max_tokens))
     answer = result.choices[0].message.content
     return answer.strip() if answer else "پاسخی دریافت نشد."
 
@@ -1351,6 +1439,12 @@ def render_sidebar() -> None:
                 load_messages(cid)
                 st.rerun()
         with st.expander("🎛 تنظیمات پاسخ", expanded=False):
+            choices = ["موتور اصلی", "Claude"]
+            current = st.session_state.get("model_choice", "موتور اصلی")
+            st.session_state.model_choice = st.selectbox("موتور پاسخ‌گویی", choices,
+                index=choices.index(current) if current in choices else 0)
+            if st.session_state.model_choice == "Claude" and not claude_client:
+                st.caption("برای فعال‌شدن Claude، کلید ANTHROPIC_API_KEY را در Render تنظیم کن.")
             tones = ["دوستانه و روشن", "رسمی", "آموزشی و مرحله‌به‌مرحله", "خلاصه و مستقیم", "خلاق و ایده‌پرداز"]
             st.session_state.tone = st.selectbox("لحن پاسخ", tones, index=tones.index(st.session_state.tone) if st.session_state.tone in tones else 0)
             langs = ["خودکار", "فارسی", "English"]
@@ -2605,6 +2699,9 @@ def academy_load_persistent_data() -> None:
             st.session_state.academy_progress = payload.get("progress", []) if isinstance(payload.get("progress", []), list) else []
             st.session_state.tutor_messages = payload.get("tutor_messages", []) if isinstance(payload.get("tutor_messages", []), list) else []
             st.session_state.academy_flashcards = payload.get("flashcards", []) if isinstance(payload.get("flashcards", []), list) else []
+            st.session_state.vd_tasks = payload.get("vd_tasks", st.session_state.get("vd_tasks", []))
+            st.session_state.vd_manager_ledger = payload.get("vd_manager_ledger", [])
+            st.session_state.vd_manager_projects = payload.get("vd_manager_projects", [])
         st.session_state.academy_persist_loaded_user = uid
         st.session_state.academy_persist_error = ""
     except Exception as exc:
@@ -2624,6 +2721,9 @@ def academy_save_persistent_data(show_feedback: bool = False) -> bool:
         "progress": st.session_state.get("academy_progress", [])[-200:],
         "tutor_messages": st.session_state.get("tutor_messages", [])[-30:],
         "flashcards": st.session_state.get("academy_flashcards", [])[:50],
+        "vd_tasks": st.session_state.get("vd_tasks", [])[-300:],
+        "vd_manager_ledger": st.session_state.get("vd_manager_ledger", [])[-500:],
+        "vd_manager_projects": st.session_state.get("vd_manager_projects", [])[-100:],
     }
     try:
         supabase.table("academy_profiles").upsert(
@@ -2644,7 +2744,7 @@ def academy_save_persistent_data(show_feedback: bool = False) -> bool:
 
 def tutor_get_reply(task: str, user_text: str = "", source_text: str = "") -> str:
     """Generate a tutoring response without mixing it into the general chat."""
-    if groq is None:
+    if groq is None and st.session_state.get("model_choice") != "Claude":
         raise RuntimeError("اتصال موتور هوش مصنوعی در Render تنظیم نشده است؛ کلید API و AI_PROVIDER را بررسی کن.")
 
     grade = st.session_state.get("tutor_grade", "یازدهم")
@@ -2696,13 +2796,16 @@ def tutor_get_reply(task: str, user_text: str = "", source_text: str = "") -> st
         raise ValueError("متن پیام خالی است.")
     if not (task == "chat" and history and history[-1].get("role") == "user" and history[-1].get("content") == prompt):
         messages.append({"role": "user", "content": prompt})
-    result = groq.chat.completions.create(
-        model=AI_MODEL,
-        messages=messages,
-        temperature=0.55,
-        max_tokens=2200,
-    )
-    answer = (result.choices[0].message.content or "").strip()
+    if st.session_state.get("model_choice") == "Claude":
+        system_text, claude_messages = _claude_context(messages + [{"role": "user", "content": prompt}])
+        response = claude_client.messages.create(
+            model=ANTHROPIC_MODEL, max_tokens=2200, temperature=0.55,
+            system=system_text or SYSTEM_PROMPT, messages=claude_messages[-30:])
+        answer = "\\n".join(x.text for x in response.content if getattr(x, "type", "") == "text").strip()
+    else:
+        result = groq.chat.completions.create(
+            model=AI_MODEL, messages=messages, temperature=0.55, max_tokens=2200)
+        answer = (result.choices[0].message.content or "").strip()
     if not answer:
         raise RuntimeError("مدل پاسخ خالی برگرداند. دوباره تلاش کن.")
     return answer
@@ -3076,18 +3179,17 @@ def render_academy_page() -> None:
 # ============================================================
 
 def advanced_ai(prompt: str, temperature: float = 0.25, max_tokens: int = 2600) -> str:
-    """Shared model call for the advanced toolbox."""
+    """Shared model call for studios; honors the selected model."""
+    system = SYSTEM_PROMPT + "\nخروجی را دقیق، کاربردی و قابل استفاده ارائه کن. اگر چیزی قطعی نیست، مشخص کن."
+    if st.session_state.get("model_choice") == "Claude":
+        return call_claude(prompt, temperature, max_tokens,
+            [{"role": "system", "content": system}])
     if groq is None:
-        raise RuntimeError("اتصال موتور هوش مصنوعی در Render تنظیم نشده است؛ کلید API و AI_PROVIDER را بررسی کن.")
-    result = groq.chat.completions.create(
-        model=AI_MODEL,
-        messages=[
-            {"role": "system", "content": SYSTEM_PROMPT + "\nخروجی را دقیق، کاربردی و قابل استفاده ارائه کن. اگر چیزی قطعی نیست، مشخص کن."},
-            {"role": "user", "content": prompt[:24000]},
-        ],
-        temperature=temperature,
-        max_tokens=max_tokens,
-    )
+        raise RuntimeError("اتصال موتور هوش مصنوعی در Render تنظیم نشده است؛ کلید API و تنظیم AI_PROVIDER را بررسی کن.")
+    result = groq.chat.completions.create(model=AI_MODEL,
+        messages=[{"role": "system", "content": system},
+                  {"role": "user", "content": prompt[:24000]}],
+        temperature=temperature, max_tokens=max_tokens)
     return (result.choices[0].message.content or "").strip()
 
 
@@ -4650,9 +4752,13 @@ def render_app_settings() -> None:
         unsafe_allow_html=True,
     )
     st.caption(f"نسخه برنامه: {APP_VERSION} · نسخه کد: {os.path.getsize(__file__):,} بایت")
+    st.subheader("ظاهر برنامه")
+    st.selectbox("پوسته", ["تیره", "روشن"], key="vd_theme")
+    st.checkbox("رابط فشرده و خواناتر", key="vd_compact_ui")
     st.subheader("وضعیت سرویس‌ها")
     status = [
         {"سرویس": f"هوش مصنوعی {AI_PROVIDER_LABEL}", "وضعیت": "متصل" if groq else f"نیازمند تنظیم {AI_KEY_ENV}"},
+        {"سرویس": "Claude / Anthropic", "وضعیت": "فعال" if claude_client else "نیازمند ANTHROPIC_API_KEY"},
         {"سرویس": f"تبدیل صوت به متن ({AI_PROVIDER_LABEL})", "وضعیت": "متصل" if groq_audio else f"نیازمند {AI_KEY_ENV}"},
         {"سرویس": "پایگاه داده Supabase", "وضعیت": "متصل" if supabase else "نیازمند تنظیم SUPABASE_URL و SUPABASE_ANON_KEY"},
         {"سرویس": "تحلیل تصویر با مدل متنی", "وضعیت": "مدل بینایی تنظیم شده" if AI_VISION_MODEL else "مدل بینایی تنظیم نشده"},
@@ -4685,6 +4791,7 @@ def render_app_settings() -> None:
         {"سرویس": "مدل بینایی موتور متن", "وضعیت": "فعال" if AI_VISION_MODEL else "اختیاری؛ مدل بینایی جداگانه لازم است"},
         {"سرویس": f"موتور تبدیل صوت ({AI_PROVIDER_LABEL})", "وضعیت": "فعال" if groq_audio else f"نیازمند {AI_KEY_ENV}"},
         {"سرویس": "Gemini تصویر و تحلیل بصری PDF", "وضعیت": "فعال" if GEMINI_API_KEY else "اختیاری؛ نیازمند GEMINI_API_KEY"},
+        {"سرویس": "Claude", "وضعیت": "فعال" if claude_client else "اختیاری؛ نیازمند ANTHROPIC_API_KEY"},
         {"سرویس": "Supabase", "وضعیت": "فعال" if db_ready() else "اتصال تنظیم نشده"},
     ]
     st.dataframe(integration_rows, use_container_width=True, hide_index=True)
@@ -5005,9 +5112,50 @@ def render_home_workspace() -> None:
     x.metric("گفتگوهای بارگذاری‌شده",len(st.session_state.get("chats",[])))
     y.metric("موتور هوش مصنوعی",AI_PROVIDER_LABEL)
 
+def render_multi_ai_desk() -> None:
+    _vd_studio_head("🧠", "میز هوش مصنوعی چندمدلی", "یک درخواست را با موتور اصلی و Claude مقایسه کن.")
+    prompt = st.text_area("درخواست", height=130, key="vd_multi_ai_prompt")
+    if st.button("اجرای مقایسه", type="primary", key="vd_multi_ai_run", use_container_width=True):
+        if not prompt.strip():
+            st.warning("درخواست را وارد کن.")
+        elif not groq or not claude_client:
+            st.warning("برای مقایسه، موتور اصلی و ANTHROPIC_API_KEY باید فعال باشند.")
+        else:
+            try:
+                with st.spinner("در حال دریافت پاسخ‌ها..."):
+                    primary = groq.chat.completions.create(model=AI_MODEL,
+                        messages=[{"role": "system", "content": SYSTEM_PROMPT},
+                                  {"role": "user", "content": prompt[:16000]}],
+                        temperature=0.3, max_tokens=2600)
+                    st.session_state.vd_multi_primary = (primary.choices[0].message.content or "").strip()
+                    st.session_state.vd_multi_claude = call_claude(prompt, 0.3, 2600,
+                        [{"role": "system", "content": SYSTEM_PROMPT}])
+            except Exception as exc:
+                show_error("مقایسه مدل‌ها ناموفق بود", exc)
+    if st.session_state.get("vd_multi_primary") or st.session_state.get("vd_multi_claude"):
+        left, right = st.columns(2)
+        with left:
+            st.markdown("### موتور اصلی")
+            st.markdown(st.session_state.get("vd_multi_primary", ""))
+        with right:
+            st.markdown("### Claude")
+            st.markdown(st.session_state.get("vd_multi_claude", ""))
+        if st.button("مقایسه و جمع‌بندی", key="vd_multi_ai_review"):
+            try:
+                review = "دو پاسخ را از نظر دقت، پوشش، وضوح و فرض‌های بی‌پشتوانه مقایسه کن؛ برنده مطلق نساز مگر شواهد کافی باشد.\n"
+                review += "پاسخ اول:\n" + st.session_state.get("vd_multi_primary", "")[:8000]
+                review += "\nپاسخ دوم:\n" + st.session_state.get("vd_multi_claude", "")[:8000]
+                st.session_state.vd_multi_review = advanced_ai(review, 0.2, 2200)
+            except Exception as exc:
+                show_error("جمع‌بندی مقایسه انجام نشد", exc)
+        if st.session_state.get("vd_multi_review"):
+            st.markdown("### جمع‌بندی")
+            st.markdown(st.session_state.vd_multi_review)
+
+
 def render_create_workspace() -> None:
     st.markdown('<div class="vd-eyebrow">CREATE STUDIO</div><div class="vd-heading">فضای ساختن</div><div class="vd-muted">یک محیط تخصصی را انتخاب کن.</div>',unsafe_allow_html=True)
-    options={"استودیوی تصویرسازی":"🎨 تصویرسازی","استودیوی موسیقی":"🎵 موسیقی","استودیوی صوت هوشمند":"🎙️ صوت و گفتار","استودیوی برنامه‌نویسی":"💻 برنامه‌نویسی","استودیوی وب‌سازی":"🌐 وب‌سازی","استودیوی بازی‌سازی":"🎮 بازی‌سازی","استودیوی پاورپوینت":"📊 ارائه و پاورپوینت","مرکز فایل و تحلیل":"📁 فایل و ویدئو","آزمایشگاه پرامپت":"🪄 مهندسی پرامپت","سازنده دستیار":"🤖 ساخت دستیار","گردش‌کار چندعاملی":"🧬 گردش‌کار چندعاملی","ابزارهای پیشرفته":"🧰 ابزارهای پیشرفته","دستیارهای کاربردی":"🧩 دستیارهای کاربردی","مرکز ۳۵۵ ابزار":"🚀 ابزارهای بیشتر","آزمایشگاه رمزارز":"₿ آزمایشگاه رمزارز"}
+    options={"استودیوی تصویرسازی":"🎨 تصویرسازی","استودیوی موسیقی":"🎵 موسیقی","استودیوی صوت هوشمند":"🎙️ صوت و گفتار","استودیوی برنامه‌نویسی":"💻 برنامه‌نویسی","استودیوی وب‌سازی":"🌐 وب‌سازی","استودیوی بازی‌سازی":"🎮 بازی‌سازی","استودیوی پاورپوینت":"📊 ارائه و پاورپوینت","مرکز فایل و تحلیل":"📁 فایل و ویدئو","آزمایشگاه پرامپت":"🪄 مهندسی پرامپت","سازنده دستیار":"🤖 ساخت دستیار","گردش‌کار چندعاملی":"🧬 گردش‌کار چندعاملی","ابزارهای پیشرفته":"🧰 ابزارهای پیشرفته","دستیارهای کاربردی":"🧩 دستیارهای کاربردی","مرکز ۳۵۵ ابزار":"🚀 ابزارهای بیشتر","آزمایشگاه رمزارز":"₿ آزمایشگاه رمزارز","میز هوش مصنوعی چندمدلی":"🧠 مقایسه مدل‌ها","مدیر شخصی":"🗓️ مدیر شخصی"}
     names=list(options)
     chosen=st.selectbox("انتخاب استودیو",names,index=names.index(st.session_state.get("vd_create_tool")) if st.session_state.get("vd_create_tool") in names else 0,format_func=lambda x:options[x],key="vd_create_select")
     st.session_state.vd_create_tool=chosen
@@ -5021,12 +5169,13 @@ def render_create_workspace() -> None:
         render_selected_studio(st.session_state.app_section)
 
 def render_selected_studio(section: str) -> None:
-    funcs={"استودیوی موسیقی":globals().get("render_music_studio"),"آزمایشگاه پرامپت":globals().get("render_prompt_lab"),"سازنده دستیار":globals().get("render_agent_builder"),"گردش‌کار چندعاملی":globals().get("render_multi_agent_workflow"),"استودیوی برنامه‌نویسی":render_programming_studio,"استودیوی وب‌سازی":render_web_studio,"استودیوی بازی‌سازی":render_game_studio,"مرکز فایل و تحلیل":render_file_analysis_center,"استودیوی تصویرسازی":render_image_studio,"استودیوی پاورپوینت":render_presentation_studio,"استودیوی صوت هوشمند":render_audio_studio,"ابزارهای پیشرفته":render_advanced_toolbox,"دستیارهای کاربردی":render_practical_assistants,"مرکز ۳۵۵ ابزار":render_70_tools,"آزمایشگاه رمزارز":render_crypto_lab}
+    funcs={"استودیوی موسیقی":globals().get("render_music_studio"),"آزمایشگاه پرامپت":globals().get("render_prompt_lab"),"سازنده دستیار":globals().get("render_agent_builder"),"گردش‌کار چندعاملی":globals().get("render_multi_agent_workflow"),"استودیوی برنامه‌نویسی":render_programming_studio,"استودیوی وب‌سازی":render_web_studio,"استودیوی بازی‌سازی":render_game_studio,"مرکز فایل و تحلیل":render_file_analysis_center,"استودیوی تصویرسازی":render_image_studio,"استودیوی پاورپوینت":render_presentation_studio,"استودیوی صوت هوشمند":render_audio_studio,"ابزارهای پیشرفته":render_advanced_toolbox,"دستیارهای کاربردی":render_practical_assistants,"مرکز ۳۵۵ ابزار":render_70_tools,"آزمایشگاه رمزارز":render_crypto_lab,"میز هوش مصنوعی چندمدلی":render_multi_ai_desk,"مدیر شخصی":render_personal_manager}
     fn=funcs.get(section)
     if fn: fn()
 
 def render_chat_workspace() -> None:
     st.markdown('<div class="vd-eyebrow">CHAT WORKSPACE</div><div class="vd-heading">گفتگو با ور دست</div>',unsafe_allow_html=True)
+    st.caption(f"موتور فعال: {selected_ai_name()}")
     if not st.session_state.active_chat:
         st.info("برای شروع، از منوی کناری گفتگوی تازه بساز یا گفتگوی قبلی را انتخاب کن.")
         return
@@ -5199,83 +5348,180 @@ def render_agent_builder() -> None:
 
 
 def render_multi_agent_workflow() -> None:
-    _vd_studio_head("🧬", "گردش‌کار چندعاملی", "یک پروژه را به نقش‌های تخصصی تقسیم کن و خروجی مرحله‌ای بگیر.")
-    project = st.text_area("هدف پروژه", height=110, key="vd_flow_project", placeholder="مثلاً طراحی یک دوره آموزشی از تحقیق تا محتوای نهایی...")
-    roles = st.multiselect("عامل‌های پروژه", ["برنامه‌ریز", "پژوهشگر", "متخصص موضوع", "نویسنده", "منتقد کیفیت", "طراح ارائه", "خلاصه‌ساز"], default=["برنامه‌ریز", "پژوهشگر", "نویسنده", "منتقد کیفیت"], key="vd_flow_roles")
-    output = st.selectbox("خروجی نهایی", ["گزارش ساختاریافته", "طرح اجرایی", "محتوای آموزشی", "پیشنهاد محصول", "برنامه پروژه"], key="vd_flow_output")
-    if st.button("▶️ اجرای گردش‌کار شبیه‌سازی‌شده", type="primary", use_container_width=True, key="vd_flow_run"):
+    _vd_studio_head("🧬", "گردش‌کار چندمرحله‌ای", "پروژه را بین نقش‌های تخصصی تقسیم کن؛ هر مرحله جداگانه اجرا و ثبت می‌شود.")
+    project = st.text_area("هدف پروژه", height=110, key="vd_flow_project",
+        placeholder="مثلاً طراحی یک دوره آموزشی از تحقیق تا محتوای نهایی...")
+    roles = st.multiselect("عامل‌های پروژه", ["برنامه‌ریز", "پژوهشگر", "متخصص موضوع",
+        "نویسنده", "منتقد کیفیت", "طراح ارائه", "خلاصه‌ساز"],
+        default=["برنامه‌ریز", "پژوهشگر", "نویسنده", "منتقد کیفیت"], key="vd_flow_roles")
+    output = st.selectbox("خروجی نهایی", ["گزارش ساختاریافته", "طرح اجرایی",
+        "محتوای آموزشی", "پیشنهاد محصول", "برنامه پروژه"], key="vd_flow_output")
+    if st.button("▶️ اجرای گردش‌کار مرحله‌ای", type="primary",
+                 use_container_width=True, key="vd_flow_run"):
         if not project.strip() or not roles:
             st.warning("هدف پروژه و دست‌کم یک نقش را مشخص کن.")
         else:
-            prompt = f"""پروژه را با رویکرد چندعاملیِ مرحله‌ای تحلیل کن.
-هدف: {project}
-نقش‌ها به ترتیب: {', '.join(roles)}
-نوع خروجی: {output}
-برای هر نقش، تحلیل مستقل کوتاه و خروجی قابل تحویل بنویس؛ سپس منتقد کیفیت تناقض‌ها، شکاف‌ها و فرض‌های بی‌پشتوانه را مشخص کند؛ در پایان یک خروجی یکپارچه، مراحل بعدی و موارد نیازمند تأیید انسانی ارائه بده. وانمود نکن عامل‌های مستقل یا سرویس‌های جداگانه واقعاً اجرا شده‌اند؛ این یک گردش‌کار هماهنگ‌شده در یک درخواست مدل است."""
+            stage_outputs, previous = [], ""
             try:
-                with st.spinner("در حال اجرای مراحل گردش‌کار..."):
-                    st.session_state.vd_workflow_result = advanced_ai(prompt, 0.3, 5000)
+                progress = st.progress(0, text="آماده‌سازی...")
+                for idx, role in enumerate(roles):
+                    prompt = f"""نقش تخصصی این مرحله: {role}
+هدف پروژه: {project}
+نوع خروجی: {output}
+خروجی مراحل قبل:
+{previous[-8000:]}
+فقط مسئولیت همین نقش را انجام بده. فرض‌های نامطمئن را مشخص کن و خروجی قابل استفاده تحویل بده."""
+                    progress.progress((idx + 1) / (len(roles) + 1),
+                                      text=f"مرحله {idx+1}/{len(roles)}: {role}")
+                    with st.spinner(f"اجرای مرحله {role}..."):
+                        result = advanced_ai(prompt, 0.25, 1800)
+                    stage_outputs.append({"role": role, "output": result})
+                    previous += f"\n\n### {role}\n{result}"
+                progress.progress(1.0, text="بازبینی نهایی...")
+                final = advanced_ai(
+                    "خروجی مراحل زیر را یکپارچه کن. تناقض‌ها، شکاف‌ها و فرض‌های بی‌پشتوانه را مشخص کن؛ "
+                    "سپس نتیجه نهایی و گام‌های بعدی را ارائه بده. چیزی جعل نکن.\n" + previous[-20000:],
+                    0.2, 3000)
+                st.session_state.vd_workflow_stages = stage_outputs
+                st.session_state.vd_workflow_result = final
             except Exception as exc:
-                show_error("اجرای گردش‌کار ناموفق بود", exc)
+                show_error("اجرای گردش‌کار متوقف شد", exc)
+    for stage in st.session_state.get("vd_workflow_stages", []):
+        with st.expander("مرحله: " + stage.get("role", "عامل")):
+            st.markdown(stage.get("output", ""))
     if st.session_state.get("vd_workflow_result"):
-        st.markdown("#### خروجی گردش‌کار")
+        st.markdown("#### خروجی یکپارچه")
         st.markdown(st.session_state.vd_workflow_result)
         st.download_button("⬇️ دریافت گزارش گردش‌کار", st.session_state.vd_workflow_result,
-                           file_name="vardast_workflow_report.txt", mime="text/plain",
-                           use_container_width=True, key="vd_flow_download")
+            file_name="vardast_workflow_report.txt", mime="text/plain",
+            use_container_width=True, key="vd_flow_download")
+    st.caption("هر نقش به‌صورت درخواست جداگانه اجرا می‌شود؛ این نسخه هنوز عامل‌های مستقلِ دارای ابزار و اجرای موازی نیست.")
+
+
+
+
+def manager_load_data() -> None:
+    uid = current_user_id()
+    if not uid or not db_ready() or st.session_state.get("vd_manager_loaded_user") == uid:
+        return
+    try:
+        result = supabase.table("academy_profiles").select("data").eq("user_id", uid).limit(1).execute()
+        rows = result.data or []
+        payload = rows[0].get("data", {}) if rows else {}
+        if isinstance(payload, dict):
+            st.session_state.vd_tasks = payload.get("vd_tasks", st.session_state.get("vd_tasks", []))
+            st.session_state.vd_manager_ledger = payload.get("vd_manager_ledger", [])
+            st.session_state.vd_manager_projects = payload.get("vd_manager_projects", [])
+        st.session_state.vd_manager_loaded_user = uid
+    except Exception as exc:
+        st.session_state.vd_manager_load_error = str(exc)[:180]
+
+
+def manager_save_data() -> bool:
+    uid = current_user_id()
+    if not uid or not db_ready():
+        return False
+    try:
+        result = supabase.table("academy_profiles").select("data").eq("user_id", uid).limit(1).execute()
+        rows = result.data or []
+        payload = rows[0].get("data", {}) if rows and isinstance(rows[0].get("data"), dict) else {}
+        payload = dict(payload)
+        payload.update({"vd_tasks": st.session_state.get("vd_tasks", [])[-300:],
+            "vd_manager_ledger": st.session_state.get("vd_manager_ledger", [])[-500:],
+            "vd_manager_projects": st.session_state.get("vd_manager_projects", [])[-100:]})
+        supabase.table("academy_profiles").upsert({"user_id": uid, "data": payload,
+            "updated_at": datetime.now(timezone.utc).isoformat()}).execute()
+        st.session_state.vd_manager_loaded_user = uid
+        return True
+    except Exception as exc:
+        st.session_state.vd_manager_save_error = str(exc)[:200]
+        return False
 
 
 def render_personal_manager() -> None:
-    _vd_studio_head("🗓️", "مدیر شخصی", "کارها، برنامه روزانه و یادآورها را در یک نمای ساده مدیریت کن.")
-    st.info("اطلاعات این مدیر در نشست فعلی مرورگر نگهداری می‌شود و هنوز به پایگاه داده متصل نیست؛ برای یادآوری خودکار حتی وقتی برنامه بسته است، اتصال اعلان/زمان‌بندی سروری لازم است.")
-    with st.form("vd_task_form", clear_on_submit=True):
-        task = st.text_input("عنوان کار", placeholder="مثلاً مرور درس جامعه‌شناسی")
-        due = st.text_input("زمان یا تاریخ", placeholder="مثلاً امروز ساعت ۱۸ یا جمعه")
-        priority = st.selectbox("اولویت", ["معمولی", "مهم", "فوری"])
-        submitted = st.form_submit_button("＋ افزودن کار", use_container_width=True)
-    if submitted:
-        if task.strip():
-            st.session_state.vd_tasks.append({"task": task.strip(), "due": due.strip(), "priority": priority, "done": False})
-            st.success("کار به فهرست این نشست اضافه شد.")
-        else:
-            st.warning("عنوان کار را وارد کن.")
-    tasks = st.session_state.get("vd_tasks", [])
-    if tasks:
-        st.markdown("#### فهرست کارها")
-        for idx, item in enumerate(tasks):
-            c1, c2, c3 = st.columns([5, 2, 1])
+    _vd_studio_head("🗓️", "مدیر شخصی و پروژه‌ها",
+        "کارها، دخل‌وخرج و حافظه پروژه‌ها را در یک فضای یکپارچه مدیریت کن.")
+    manager_load_data()
+    tasks = st.session_state.setdefault("vd_tasks", [])
+    ledger = st.session_state.setdefault("vd_manager_ledger", [])
+    projects = st.session_state.setdefault("vd_manager_projects", [])
+    t_tasks, t_money, t_projects, t_plan = st.tabs(["کارها", "دخل‌وخرج", "پروژه‌ها", "برنامه‌ریز"])
+    with t_tasks:
+        with st.form("vd_task_form", clear_on_submit=True):
+            task = st.text_input("عنوان کار")
+            due = st.text_input("زمان یادآوری", placeholder="مثلاً پنجشنبه ساعت ۱۸")
+            priority = st.selectbox("اولویت", ["معمولی", "مهم", "فوری"])
+            submitted = st.form_submit_button("＋ افزودن کار", use_container_width=True)
+        if submitted and task.strip():
+            tasks.append({"task": task.strip(), "due": due.strip(), "priority": priority, "done": False})
+            saved = manager_save_data()
+            st.success("کار ثبت شد." + (" و در حساب ذخیره شد." if saved else ""))
+        for idx, item in enumerate(list(tasks)):
+            c1, c2, c3 = st.columns([5, 1.5, 1])
             with c1:
-                st.write(("✅ " if item.get("done") else "▫️ ") + item["task"])
-                st.caption(f"{item.get('due') or 'بدون زمان'} · اولویت: {item.get('priority','معمولی')}")
+                st.write(("✅ " if item.get("done") else "▫️ ") + item.get("task", "کار"))
+                st.caption(f"{item.get('due') or 'بدون زمان'} · {item.get('priority', 'معمولی')}")
             with c2:
-                if st.button("تکمیل / بازگردانی", key=f"vd_task_done_{idx}"):
+                if st.button("تکمیل", key=f"vd_task_done_{idx}"):
                     item["done"] = not item.get("done", False)
+                    manager_save_data()
                     st.rerun()
             with c3:
                 if st.button("حذف", key=f"vd_task_del_{idx}"):
-                    tasks.pop(idx)
+                    tasks.remove(item)
+                    manager_save_data()
                     st.rerun()
-        st.download_button("⬇️ خروجی فهرست کارها", json.dumps(tasks, ensure_ascii=False, indent=2),
-                           file_name="vardast_tasks.json", mime="application/json",
-                           use_container_width=True, key="vd_tasks_export")
-    else:
-        st.caption("هنوز کاری اضافه نشده است.")
-    st.markdown("#### برنامه‌ریز هوشمند")
-    planning = st.text_area("برنامه یا هدفی که می‌خواهی زمان‌بندی شود", height=100, key="vd_plan_text")
-    if st.button("✨ پیشنهاد برنامه", use_container_width=True, key="vd_plan_run"):
-        if planning.strip():
-            try:
-                with st.spinner("در حال چیدن برنامه..."):
+        st.info("یادآورها در فهرست ثبت می‌شوند؛ اعلان خودکار هنگام بسته‌بودن برنامه به سرویس زمان‌بندی بیرونی نیاز دارد.")
+    with t_money:
+        with st.form("vd_ledger_form", clear_on_submit=True):
+            kind = st.radio("نوع", ["درآمد", "هزینه"], horizontal=True)
+            amount = st.number_input("مبلغ (تومان)", min_value=0, step=10000)
+            category = st.selectbox("دسته", ["عمومی", "آموزش", "خوراک", "رفت‌وآمد", "خرید", "پس‌انداز", "سایر"])
+            note = st.text_input("شرح")
+            add = st.form_submit_button("ثبت تراکنش", use_container_width=True)
+        if add and amount > 0:
+            ledger.append({"kind": kind, "amount": int(amount), "category": category, "note": note})
+            manager_save_data()
+            st.success("تراکنش ذخیره شد.")
+        income = sum(int(x.get("amount", 0)) for x in ledger if x.get("kind") == "درآمد")
+        expense = sum(int(x.get("amount", 0)) for x in ledger if x.get("kind") == "هزینه")
+        x, y, z = st.columns(3)
+        x.metric("درآمد", f"{income:,}")
+        y.metric("هزینه", f"{expense:,}")
+        z.metric("مانده", f"{income-expense:,} تومان")
+        if ledger:
+            st.dataframe([{"نوع": x.get("kind"), "مبلغ": x.get("amount"),
+                "دسته": x.get("category"), "شرح": x.get("note")} for x in reversed(ledger[-100:])],
+                use_container_width=True, hide_index=True)
+    with t_projects:
+        with st.form("vd_project_form", clear_on_submit=True):
+            name = st.text_input("نام پروژه")
+            goal = st.text_area("هدف پروژه")
+            memory = st.text_area("یادداشت و حافظه اختصاصی")
+            save_project = st.form_submit_button("ذخیره پروژه", use_container_width=True)
+        if save_project and name.strip():
+            projects.append({"name": name.strip(), "goal": goal, "memory": memory})
+            manager_save_data()
+            st.success("پروژه ذخیره شد.")
+        for idx, project in enumerate(projects):
+            with st.expander(project.get("name", "پروژه")):
+                st.write(project.get("goal", ""))
+                edited = st.text_area("حافظه پروژه", value=project.get("memory", ""), key=f"vd_proj_mem_{idx}")
+                if st.button("ذخیره یادداشت", key=f"vd_proj_save_{idx}"):
+                    project["memory"] = edited
+                    manager_save_data()
+                    st.success("ذخیره شد.")
+    with t_plan:
+        planning = st.text_area("هدف یا برنامه", height=110, key="vd_plan_text")
+        if st.button("✨ ساخت برنامه", key="vd_plan_run"):
+            if planning.strip():
+                try:
                     st.session_state.vd_plan_result = advanced_ai(
-                        "یک برنامه واقع‌بینانه و منعطف با بازه‌های زمانی، استراحت و اولویت‌بندی بساز. هدف:\n" + planning,
-                        0.25, 2200
-                    )
-            except Exception as exc:
-                show_error("ساخت برنامه ناموفق بود", exc)
-        else:
-            st.warning("هدفت را بنویس.")
-    if st.session_state.get("vd_plan_result"):
-        st.markdown(st.session_state.vd_plan_result)
+                        "یک برنامه واقع‌بینانه با اولویت‌بندی و استراحت بساز. هدف:\n" + planning, 0.25, 2200)
+                except Exception as exc:
+                    show_error("ساخت برنامه ناموفق بود", exc)
+        if st.session_state.get("vd_plan_result"):
+            st.markdown(st.session_state.vd_plan_result)
 
 
 def render_account_security() -> None:
@@ -5295,12 +5541,41 @@ def render_account_security() -> None:
 
 
 
+def apply_vardast_appearance() -> None:
+    compact = st.session_state.get("vd_compact_ui", True)
+    light = st.session_state.get("vd_theme", "تیره") == "روشن"
+    compact_css = """
+    .block-container{padding-top:.75rem!important;padding-bottom:4.5rem!important}
+    .hero{padding:1rem 1.2rem!important;margin-bottom:.8rem!important;border-radius:17px!important}
+    .hero h1{font-size:1.45rem!important}.hero p{font-size:.86rem!important;line-height:1.55!important}
+    .vd-heading{font-size:1.22rem!important}.vd-card{padding:12px 14px!important;min-height:84px!important}
+    .vd-card-title{font-size:.92rem!important}.vd-card-desc{font-size:.78rem!important}
+    div[data-testid="stChatMessage"]{padding:.68rem .8rem!important;margin-bottom:.55rem!important}
+    .stMarkdown p,.stMarkdown li{font-size:.91rem;line-height:1.62}
+    .stButton>button,.stDownloadButton>button,.stFormSubmitButton>button{min-height:2.2rem!important;font-size:.86rem!important}
+    """ if compact else ""
+    light_css = """
+    .stApp,[data-testid="stAppViewContainer"]{background:#f3f6fb!important;color:#1b2638!important}
+    .hero{background:linear-gradient(120deg,#e6eefb,#dce8f8)!important;border-color:#c8d7eb!important}
+    .hero h1,.vd-heading,.vd-card-title{color:#17263d!important}
+    .hero p,.vd-muted,.vd-card-desc{color:#465a76!important}
+    .vd-card,div[data-testid="stChatMessage"],div[data-testid="stMetric"]{background:#fff!important;color:#1b2638!important;border:1px solid #dce4ef!important}
+    .stMarkdown,.stMarkdown p,.stMarkdown li,label{color:#25354b!important}
+    .stTextInput input,.stTextArea textarea{background:#fff!important;color:#17263d!important;border-color:#cbd7e6!important}
+    .stSelectbox div[data-baseweb="select"]>div{background:#fff!important;color:#17263d!important}
+    div[data-testid="stSidebar"]{background:#e8eef7!important}
+    .stButton>button,.stDownloadButton>button,.stFormSubmitButton>button{background:#dce8f8!important;color:#173253!important}
+    """ if light else ""
+    st.markdown(f"<style>{compact_css}\n{light_css}</style>", unsafe_allow_html=True)
+
+
 # ============================================================
 # 21. MAIN
 # ============================================================
 
 
 def main() -> None:
+    apply_vardast_appearance()
     if EncryptedCookieManager and COOKIE_PASSWORD and not VD_COOKIE_READY:
         st.info("در حال آماده‌سازی نشست امن مرورگر...")
         st.stop()
