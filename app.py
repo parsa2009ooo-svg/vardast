@@ -77,7 +77,7 @@ st.set_page_config(
 )
 
 APP_NAME = "ور دست"
-APP_VERSION = "Vardast 7.1 | Living Workspace"
+APP_VERSION = "Vardast 7.2 | Responsive Workspace"
 CREATOR = "سید محمد پارسا حسینی"
 MAX_PDF_BYTES = 30 * 1024 * 1024
 MAX_TEXT_BYTES = 20 * 1024 * 1024
@@ -2774,18 +2774,45 @@ def handle_user_prompt(prompt: str, uploaded: Any = None, extra_text: str = "") 
     with st.chat_message("user"):
         st.markdown(clean)
     with st.chat_message("assistant"):
-        with st.spinner("ور دست در حال فکر کردن است..."):
-            try:
-                answer = ask_ai(clean, uploaded_image=image_for_ai, extra_text=extra_text)
-                st.markdown(answer)
-                assistant_id = save_message("assistant", answer)
-                st.session_state.messages.append({"role": "assistant", "content": answer, "id": assistant_id})
-            except Exception as exc:
-                msg = str(exc).lower()
-                if "model" in msg and ("not found" in msg or "does not exist" in msg or "decommissioned" in msg):
-                    st.error("مدل انتخاب‌شده در سرویس هوش مصنوعی در دسترس نیست؛ نام مدل و تنظیمات موتور انتخاب‌شده را بررسی کن.")
-                else:
-                    show_error("پاسخ‌گویی ور دست ناموفق بود", exc)
+        thinking = st.empty()
+        thinking.markdown(
+            """<div class="vd-thinking" role="status" aria-live="polite">
+              <span class="vd-thinking-label">ور دست دارد فکر می‌کند</span>
+              <span class="vd-thinking-face">—<i>●</i><b>_</b><i>●</i>—</span>
+              <span class="vd-thinking-dots"><i></i><i></i><i></i></span>
+            </div>
+            <style>
+            .vd-thinking{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:9px 13px;
+              width:max-content;max-width:100%;border:1px solid rgba(135,165,215,.22);
+              border-radius:17px 17px 17px 7px;background:rgba(38,57,88,.28);color:#cbd8ed;
+              font-size:.84rem}
+            .vd-thinking-face{font-family:monospace;font-weight:700;letter-spacing:1px;color:#91baff}
+            .vd-thinking-face i{font-style:normal;display:inline-block;animation:vd-eye 1s ease-in-out infinite alternate}
+            .vd-thinking-face i:nth-child(2){animation-delay:.22s}
+            .vd-thinking-face b{display:inline-block;animation:vd-mouth .65s ease-in-out infinite alternate}
+            .vd-thinking-dots{display:inline-flex;gap:4px}
+            .vd-thinking-dots i{width:5px;height:5px;border-radius:50%;background:#83aef5;animation:vd-dot .9s infinite ease-in-out}
+            .vd-thinking-dots i:nth-child(2){animation-delay:.15s}.vd-thinking-dots i:nth-child(3){animation-delay:.3s}
+            @keyframes vd-eye{from{transform:translateY(2px);opacity:.55}to{transform:translateY(-2px);opacity:1}}
+            @keyframes vd-mouth{from{transform:scaleX(.65)}to{transform:scaleX(1.25)}}
+            @keyframes vd-dot{0%,80%,100%{transform:translateY(0);opacity:.35}40%{transform:translateY(-5px);opacity:1}}
+            @media(prefers-reduced-motion:reduce){.vd-thinking *{animation:none!important}}
+            </style>""",
+            unsafe_allow_html=True,
+        )
+        try:
+            answer = ask_ai(clean, uploaded_image=image_for_ai, extra_text=extra_text)
+            thinking.empty()
+            st.markdown(answer)
+            assistant_id = save_message("assistant", answer)
+            st.session_state.messages.append({"role": "assistant", "content": answer, "id": assistant_id})
+        except Exception as exc:
+            thinking.empty()
+            msg = str(exc).lower()
+            if "model" in msg and ("not found" in msg or "does not exist" in msg or "decommissioned" in msg):
+                st.error("مدل انتخاب‌شده در سرویس هوش مصنوعی در دسترس نیست؛ نام مدل و تنظیمات موتور انتخاب‌شده را بررسی کن.")
+            else:
+                show_error("پاسخ‌گویی ور دست ناموفق بود", exc)
 
 
 
@@ -5205,12 +5232,29 @@ def render_game_studio() -> None:
 # WORKSPACE NAVIGATION
 # ============================================================
 def render_bottom_navigation() -> None:
-    options=["⌂ خانه","▤ چت","＋ ساختن","▥ کتابخانه","♧ آکادمی","⚙ تنظیمات"]
-    labels={"⌂ خانه":"خانه","▤ چت":"چت","＋ ساختن":"ساختن","▥ کتابخانه":"کتابخانه","♧ آکادمی":"آکادمی","⚙ تنظیمات":"تنظیمات"}
-    current=st.session_state.get("vd_tab","خانه")
-    reverse={v:k for k,v in labels.items()}
-    selected=st.radio("ناوبری اصلی",options,index=options.index(reverse.get(current,"⌂ خانه")),horizontal=True,key="vd_bottom_nav",label_visibility="collapsed")
-    st.session_state["vd_tab"]=labels[selected]
+    """Bottom navigation built from buttons to avoid stale radio widget state."""
+    items = [("⌂", "خانه"), ("▤", "چت"), ("＋", "ساختن"),
+             ("▥", "کتابخانه"), ("♧", "آکادمی"), ("⚙", "تنظیمات")]
+    cols = st.columns(len(items), gap="small")
+    current = st.session_state.get("vd_tab", "خانه")
+    for col, (symbol, target) in zip(cols, items):
+        with col:
+            if st.button(
+                f"{symbol}\n{target}", key=f"vd_bottom_{target}",
+                type="primary" if current == target else "secondary",
+                use_container_width=True,
+            ):
+                st.session_state.vd_tab = target
+                st.rerun()
+
+
+def _on_create_select_change() -> None:
+    """Open a studio as soon as the user selects it from the workspace list."""
+    chosen = st.session_state.get("vd_create_select")
+    if chosen:
+        st.session_state.vd_create_tool = chosen
+        st.session_state.app_section = chosen
+        st.session_state.vd_open_studio_active = True
 
 def render_home_workspace() -> None:
     st.markdown(
@@ -5245,7 +5289,8 @@ def render_home_workspace() -> None:
             if st.session_state.get("active_chat"):
                 st.session_state.vd_tab = "چت"
                 handle_user_prompt(quick_prompt)
-                st.session_state.vd_home_quick_prompt = ""
+                # Do not mutate vd_home_quick_prompt here: Streamlit owns that
+                # widget key after text_input has been instantiated.
                 safe_rerun()
 
     st.markdown("#### فضاهای ور دست")
@@ -5277,9 +5322,13 @@ def render_home_workspace() -> None:
                 st.rerun()
 
     st.markdown("#### نمای کلی")
-    x, y = st.columns(2)
-    x.metric("گفتگوهای ذخیره‌شده", len(st.session_state.get("chats", [])))
-    y.metric("موتور اصلی", AI_PROVIDER_LABEL)
+    overview_html = (
+        f'<div class="vd-overview-strip">'
+        f'<div class="vd-overview-item"><span>گفتگوهای ذخیره‌شده</span><b>{len(st.session_state.get("chats", []))}</b></div>'
+        f'<div class="vd-overview-item"><span>موتور فعال</span><b>{AI_PROVIDER_LABEL}</b></div>'
+        f'<div class="vd-overview-credit"><span>طراحی و توسعه</span><b>{CREATOR}</b></div></div>'
+    )
+    st.markdown(overview_html, unsafe_allow_html=True)
 
 
 def render_multi_ai_desk() -> None:
@@ -5327,7 +5376,12 @@ def render_create_workspace() -> None:
     st.markdown('<div class="vd-eyebrow">CREATE STUDIO</div><div class="vd-heading">فضای ساختن</div><div class="vd-muted">یک محیط تخصصی را انتخاب کن.</div>',unsafe_allow_html=True)
     options={"استودیوی تصویرسازی":"🎨 تصویرسازی","استودیوی موسیقی":"🎵 موسیقی","استودیوی صوت هوشمند":"🎙️ صوت و گفتار","استودیوی برنامه‌نویسی":"💻 برنامه‌نویسی","استودیوی وب‌سازی":"🌐 وب‌سازی","استودیوی بازی‌سازی":"🎮 بازی‌سازی","استودیوی پاورپوینت":"📊 ارائه و پاورپوینت","مرکز فایل و تحلیل":"📁 فایل و ویدئو","آزمایشگاه پرامپت":"🪄 مهندسی پرامپت","سازنده دستیار":"🤖 ساخت دستیار","گردش‌کار چندعاملی":"🧬 گردش‌کار چندعاملی","ابزارهای پیشرفته":"🧰 ابزارهای پیشرفته","دستیارهای کاربردی":"🧩 دستیارهای کاربردی","مرکز ۳۵۵ ابزار":"🚀 ابزارهای بیشتر","آزمایشگاه رمزارز":"₿ آزمایشگاه رمزارز","میز هوش مصنوعی چندمدلی":"🧠 مقایسه مدل‌ها","مدیر شخصی":"🗓️ مدیر شخصی"}
     names=list(options)
-    chosen=st.selectbox("انتخاب استودیو",names,index=names.index(st.session_state.get("vd_create_tool")) if st.session_state.get("vd_create_tool") in names else 0,format_func=lambda x:options[x],key="vd_create_select")
+    chosen=st.selectbox(
+        "انتخاب استودیو", names,
+        index=names.index(st.session_state.get("vd_create_tool")) if st.session_state.get("vd_create_tool") in names else 0,
+        format_func=lambda x: options[x], key="vd_create_select",
+        on_change=_on_create_select_change,
+    )
     st.session_state.vd_create_tool=chosen
     if st.session_state.get("vd_open_studio_active") and chosen != st.session_state.get("app_section"):
         st.session_state.vd_open_studio_active = False
@@ -5726,6 +5780,14 @@ def apply_vardast_appearance() -> None:
     .vd-bot-stage{transform:scale(.88);transform-origin:center right}
     .vd-organic-card{min-height:108px;padding:12px!important}
     .stButton>button,.stDownloadButton>button,.stFormSubmitButton>button{min-height:2.2rem!important;font-size:.86rem!important}
+    .vd-overview-strip{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:5px;opacity:.78}
+    .vd-overview-item,.vd-overview-credit{background:rgba(105,120,145,.10);border:1px solid rgba(145,160,185,.13);
+      border-radius:13px 10px 15px 9px;padding:9px 11px;color:#aab5c7}
+    .vd-overview-item span,.vd-overview-credit span{display:block;font-size:.68rem;opacity:.78}
+    .vd-overview-item b,.vd-overview-credit b{display:block;font-size:.79rem;font-weight:600;margin-top:3px;color:#c0cad8;overflow-wrap:anywhere}
+    .vd-overview-credit{grid-column:1/-1;background:rgba(105,120,145,.07)}
+    div[data-testid="stHorizontalBlock"] button[kind="primary"]{box-shadow:0 3px 12px rgba(72,118,210,.16)}
+    @media(max-width:640px){.vd-overview-strip{grid-template-columns:1fr 1fr}.vd-overview-credit{grid-column:1/-1}}
     """ if compact else ""
     light_css = """
     .stApp,[data-testid="stAppViewContainer"]{background:#f3f6fb!important;color:#1b2638!important}
