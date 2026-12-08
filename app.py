@@ -44,10 +44,12 @@ from typing import Any, Optional
 import requests
 import streamlit as st
 import streamlit.components.v1 as components
+COOKIE_IMPORT_ERROR = ""
 try:
     from st_cookies_manager import EncryptedCookieManager
-except Exception:
+except Exception as _cookie_import_exc:
     EncryptedCookieManager = None
+    COOKIE_IMPORT_ERROR = f"{type(_cookie_import_exc).__name__}: {str(_cookie_import_exc)[:240]}"
 from gtts import gTTS
 from openai import OpenAI
 try:
@@ -75,7 +77,7 @@ st.set_page_config(
 )
 
 APP_NAME = "ور دست"
-APP_VERSION = "Vardast 7.0 | Multi-AI Workspace"
+APP_VERSION = "Vardast 7.1 | Living Workspace"
 CREATOR = "سید محمد پارسا حسینی"
 MAX_PDF_BYTES = 30 * 1024 * 1024
 MAX_TEXT_BYTES = 20 * 1024 * 1024
@@ -257,6 +259,38 @@ small,.small-muted {color:var(--vd-muted)}
  .vd-card{padding:14px;min-height:100px}
  div[data-testid="stChatMessage"]{padding:.8rem!important}
 }
+
+.vd-home-hero{position:relative;display:flex;align-items:center;justify-content:space-between;gap:14px;overflow:hidden;padding:clamp(16px,3vw,28px);margin:4px 0 22px;border:1px solid rgba(166,198,246,.2);border-radius:30px 18px 34px 14px;background:radial-gradient(circle at 82% 18%,rgba(75,139,220,.25),transparent 34%),linear-gradient(125deg,rgba(24,35,62,.98),rgba(25,57,91,.94));box-shadow:0 16px 42px rgba(0,0,0,.2)}
+.vd-home-hero .vd-heading{font-size:clamp(1.25rem,3vw,1.8rem);margin:.35rem 0}.vd-hero-copy{position:relative;z-index:2;max-width:70%}
+.vd-hero-tags{display:flex;gap:7px;flex-wrap:wrap;margin-top:13px}.vd-hero-tags span{font-size:.72rem;padding:5px 11px;border:1px solid rgba(180,210,255,.2);border-radius:999px;background:rgba(255,255,255,.06);color:#d9e8ff}
+.vd-bot-stage{width:125px;height:135px;position:relative;flex:0 0 125px;display:grid;place-items:center}
+.vd-bot-glow{position:absolute;width:118px;height:118px;border-radius:48% 52% 43% 57%;background:rgba(80,169,255,.2);filter:blur(16px);animation:vdGlow 3.2s ease-in-out infinite}
+.vd-bot{position:relative;width:82px;height:74px;border-radius:29px 25px 31px 23px;background:linear-gradient(145deg,#e9f4ff,#9dbde4 65%,#6689b8);box-shadow:inset -8px -8px 18px rgba(30,58,98,.3),0 12px 25px rgba(0,0,0,.3);animation:vdFloat 3s ease-in-out infinite}
+.vd-bot-face{position:absolute;inset:17px 13px 15px;border-radius:18px 15px 19px 14px;background:linear-gradient(145deg,#10213b,#172e4c);display:flex;align-items:center;justify-content:center;gap:17px}
+.vd-bot-face i{display:block;width:8px;height:11px;border-radius:50%;background:#76d7ff;box-shadow:0 0 10px #63caff;animation:vdBlink 4s infinite}
+.vd-bot-face b{position:absolute;width:17px;height:5px;border-bottom:2px solid #78d9ff;border-radius:50%;bottom:8px}
+.vd-bot-antenna{position:absolute;width:4px;height:14px;background:#a9c7eb;left:39px;top:-12px;border-radius:8px}.vd-bot-antenna:after{content:"";position:absolute;width:9px;height:9px;left:-2px;top:-5px;border-radius:50%;background:#72d7ff;box-shadow:0 0 12px #72d7ff}
+.vd-bot-ear{position:absolute;top:24px;width:9px;height:25px;border-radius:7px;background:#83a7d4}.vd-bot-ear.left{left:-6px}.vd-bot-ear.right{right:-6px}
+.vd-bot-shadow{position:absolute;bottom:9px;width:68px;height:10px;border-radius:50%;background:rgba(0,0,0,.28);filter:blur(5px);animation:vdShadow 3s ease-in-out infinite}
+@keyframes vdFloat{0%,100%{transform:translateY(0) rotate(-2deg)}50%{transform:translateY(-9px) rotate(2deg)}}@keyframes vdShadow{0%,100%{transform:scale(1);opacity:.5}50%{transform:scale(.78);opacity:.25}}@keyframes vdGlow{0%,100%{transform:scale(.92);opacity:.65}50%{transform:scale(1.12);opacity:1}}@keyframes vdBlink{0%,46%,50%,100%{transform:scaleY(1)}48%{transform:scaleY(.12)}}
+.vd-organic-card{min-height:120px;padding:15px 16px;margin:0 0 9px;border:1px solid rgba(172,199,240,.15);background:linear-gradient(145deg,rgba(30,47,76,.96),rgba(17,29,49,.97));box-shadow:0 8px 22px rgba(0,0,0,.13)}
+.vd-organic-0{border-radius:23px 13px 25px 12px}.vd-organic-1{border-radius:13px 26px 12px 25px}.vd-organic-2{border-radius:25px 12px 17px 28px}
+.vd-card-icon{font-size:1.35rem;margin-bottom:7px}.vd-organic-card .vd-card-title{font-size:.92rem;font-weight:750}.vd-organic-card .vd-card-desc{font-size:.77rem;line-height:1.55;margin-top:4px}
+.vd-sidebar-brand{display:flex;align-items:center;gap:11px;padding:7px 4px 14px}.vd-sidebar-mark{display:grid;place-items:center;width:39px;height:39px;border-radius:14px 10px 15px 9px;background:linear-gradient(145deg,#4c85d8,#274b82);font-size:1.2rem}
+.vd-sidebar-brand b{display:block;font-size:1.05rem}.vd-sidebar-brand small{display:block;color:#9eafc9;font-size:.7rem;margin-top:1px}
+.vd-sidebar-user{display:flex;align-items:center;gap:8px;padding:9px 11px;margin-bottom:12px;border-radius:12px 18px 12px 16px;background:rgba(255,255,255,.045);font-size:.74rem;color:#c9d6e9;overflow-wrap:anywhere}
+.vd-online-dot{width:7px;height:7px;border-radius:50%;background:#54d7a1;box-shadow:0 0 9px rgba(84,215,161,.7);flex:0 0 7px}.vd-side-label{font-size:.68rem;color:#8298b9;letter-spacing:.08em;margin:8px 4px}
+div[data-testid="stSidebar"] .stButton>button{justify-content:flex-start;text-align:right;border-radius:12px 17px 11px 16px!important;min-height:2.25rem!important;font-size:.82rem!important;background:rgba(255,255,255,.035)!important;border-color:rgba(174,199,235,.08)!important}
+div[data-testid="stSidebar"] .stButton>button[kind="primary"]{background:linear-gradient(110deg,rgba(53,99,164,.75),rgba(42,72,118,.72))!important;border-color:rgba(136,183,247,.25)!important}
+.vd-auth-shell{text-align:center;padding:22px 14px 18px;margin:0 auto 15px;max-width:560px;border-radius:34px 18px 30px 16px;background:radial-gradient(circle at 50% 0,rgba(77,139,220,.24),transparent 50%),linear-gradient(145deg,rgba(25,39,67,.94),rgba(15,25,43,.96));border:1px solid rgba(160,194,242,.18)}
+.vd-auth-orb{margin:0 auto 9px;display:grid;place-items:center;width:48px;height:48px;border-radius:18px 12px 18px 12px;background:linear-gradient(145deg,#5689d2,#274a80);font-size:1.4rem;box-shadow:0 8px 22px rgba(42,100,180,.3)}
+.vd-auth-kicker{font-size:.62rem;letter-spacing:.16em;color:#9fc6ff}.vd-auth-title{font-size:1.7rem;font-weight:850;color:#f4f8ff}.vd-auth-subtitle{font-size:.82rem;color:#c1d0e7;margin-top:3px}
+.vd-auth-panel{padding:10px 13px;margin:3px 0 12px;border-radius:15px 22px 13px 20px;background:rgba(90,133,190,.09);border:1px solid rgba(151,187,235,.12)}
+.vd-auth-panel-title{font-size:.96rem;font-weight:750;color:#edf5ff}.vd-auth-panel-note{font-size:.75rem;color:#aabbd4;margin-top:3px}
+.stTabs [data-baseweb="tab"]{font-size:.82rem!important;padding:8px 10px!important}
+.stButton>button,.stDownloadButton>button,.stFormSubmitButton>button{border-radius:13px 18px 12px 17px!important}
+.stTextInput input,.stTextArea textarea{border-radius:13px 18px 12px 17px!important}
+
 </style>
 
 """,
@@ -463,46 +497,54 @@ def clear_persisted_auth() -> None:
 def auth_screen() -> None:
     st.markdown(
         """
-        <div class="hero"><h1>⚡ ور دست</h1>
-        <p>همراه هوشمند تو؛ از پرسش و یادگیری تا ایده‌پردازی و ساختن</p></div>
+        <div class="vd-auth-shell">
+          <div class="vd-auth-orb">⚡</div>
+          <div class="vd-auth-kicker">YOUR PERSONAL AI SPACE</div>
+          <div class="vd-auth-title">ور دست</div>
+          <div class="vd-auth-subtitle">ایده‌ات را به گفت‌وگو، یادگیری و ساختن تبدیل کن.</div>
+        </div>
         """,
         unsafe_allow_html=True,
     )
     if supabase is None:
-        st.error("اتصال Supabase تنظیم نشده است. متغیرهای SUPABASE_URL و SUPABASE_ANON_KEY را تنظیم کن.")
+        st.error("اتصال حساب کاربری تنظیم نشده است. تنظیمات Supabase را در Render بررسی کن.")
         return
     if EncryptedCookieManager is None:
-        st.warning("برای ماندگاری ورود پس از بستن برنامه، بسته st-cookies-manager==0.2.1 باید در requirements.txt نصب شود.")
+        detail = f" جزئیات: {COOKIE_IMPORT_ERROR}" if COOKIE_IMPORT_ERROR else ""
+        st.warning("مدیریت نشست مرورگر بارگذاری نشد؛ ورود فعلی کار می‌کند اما ماندگاری ورود پس از بستن برنامه فعال نیست." + detail)
 
-    login_tab, signup_tab = st.tabs(["🔐 ورود به حساب", "✨ ساخت حساب"])
+    login_tab, signup_tab, recovery_tab = st.tabs(["ورود", "ایجاد حساب", "بازیابی رمز عبور"])
     with login_tab:
-        with st.form("vardast_login_form"):
-            email = st.text_input("ایمیل", key="login_email")
+        st.markdown('<div class="vd-auth-panel"><div class="vd-auth-panel-title">خوش برگشتی</div><div class="vd-auth-panel-note">برای ادامه، وارد حساب خودت شو.</div></div>', unsafe_allow_html=True)
+        with st.form("vardast_login_form", clear_on_submit=False):
+            email = st.text_input("ایمیل", key="login_email", placeholder="name@example.com")
             password = st.text_input("رمز عبور", type="password", key="login_password")
-            submitted = st.form_submit_button("ورود به ور دست", use_container_width=True)
+            submitted = st.form_submit_button("ورود به ور دست  ←", use_container_width=True, type="primary")
         if submitted:
             if not email.strip() or not password:
-                st.warning("ایمیل و رمز عبور را وارد کن.")
+                st.warning("ایمیل و رمز عبور را کامل وارد کن.")
             else:
                 try:
-                    result = supabase.auth.sign_in_with_password(
-                        {"email": email.strip(), "password": password}
-                    )
+                    result = supabase.auth.sign_in_with_password({"email": email.strip(), "password": password})
+                    if not result or not result.user:
+                        raise RuntimeError("حساب کاربری از سرویس تأیید نشد.")
                     st.session_state.user = result.user
                     st.session_state.access_token = result.session.access_token if result.session else None
                     persist_auth_session(result.session)
                     reset_chat_state()
                     st.session_state.chats = []
+                    st.session_state.vd_tab = "خانه"
                     safe_rerun()
                 except Exception as exc:
                     show_error("ورود انجام نشد", exc)
 
     with signup_tab:
-        with st.form("vardast_signup_form"):
-            email_new = st.text_input("ایمیل", key="signup_email")
+        st.markdown('<div class="vd-auth-panel"><div class="vd-auth-panel-title">حساب تازه بساز</div><div class="vd-auth-panel-note">چند ثانیه تا شروع فضای کاری شخصی‌ات.</div></div>', unsafe_allow_html=True)
+        with st.form("vardast_signup_form", clear_on_submit=False):
+            email_new = st.text_input("ایمیل", key="signup_email", placeholder="name@example.com")
             password_new = st.text_input("رمز عبور (حداقل ۸ کاراکتر)", type="password", key="signup_password")
             repeat = st.text_input("تکرار رمز عبور", type="password", key="signup_password_repeat")
-            submitted = st.form_submit_button("ساخت حساب کاربری", use_container_width=True)
+            submitted = st.form_submit_button("ایجاد حساب  ✦", use_container_width=True, type="primary")
         if submitted:
             if not email_new.strip():
                 st.warning("ایمیل را وارد کن.")
@@ -512,18 +554,32 @@ def auth_screen() -> None:
                 st.warning("دو رمز عبور یکسان نیستند.")
             else:
                 try:
-                    result = supabase.auth.sign_up(
-                        {"email": email_new.strip(), "password": password_new}
-                    )
+                    result = supabase.auth.sign_up({"email": email_new.strip(), "password": password_new})
                     if result.session:
                         st.session_state.user = result.user
                         st.session_state.access_token = result.session.access_token
                         persist_auth_session(result.session)
+                        st.session_state.vd_tab = "خانه"
                         safe_rerun()
                     else:
-                        st.success("حساب ساخته شد. ایمیل را تایید کن و سپس وارد شو.")
+                        st.success("حساب ساخته شد. ایمیل تأیید را بررسی کن و سپس وارد شو.")
                 except Exception as exc:
                     show_error("ساخت حساب انجام نشد", exc)
+
+    with recovery_tab:
+        st.markdown('<div class="vd-auth-panel"><div class="vd-auth-panel-title">رمزت را بازیابی کن</div><div class="vd-auth-panel-note">پیوند بازیابی به ایمیلت ارسال می‌شود.</div></div>', unsafe_allow_html=True)
+        with st.form("vardast_recovery_form"):
+            recovery_email = st.text_input("ایمیل حساب", key="recovery_email", value=st.session_state.get("login_email", ""), placeholder="name@example.com")
+            recover = st.form_submit_button("ارسال پیوند بازیابی  ↗", use_container_width=True, type="primary")
+        if recover:
+            if not recovery_email.strip():
+                st.warning("ایمیل حساب را وارد کن.")
+            else:
+                try:
+                    supabase.auth.reset_password_for_email(recovery_email.strip())
+                    st.success("اگر ایمیل ثبت شده باشد و سرویس ایمیل Supabase فعال باشد، پیوند بازیابی ارسال می‌شود.")
+                except Exception as exc:
+                    show_error("ارسال پیوند بازیابی ناموفق بود", exc)
 
 
 # ============================================================
@@ -1402,58 +1458,106 @@ def count_words(text: str) -> int:
 
 def render_sidebar() -> None:
     with st.sidebar:
-        st.markdown("## ⚡ ور دست")
-        st.caption(f"حساب فعال: {current_email()}")
-        st.markdown('<span class="status-pill">● حساب متصل</span>', unsafe_allow_html=True)
-        if st.button("🚪 خروج از حساب", use_container_width=True, key="vd_logout"):
-            clear_persisted_auth()
-            try:
-                supabase.auth.sign_out()
-            except Exception:
-                pass
-            for key, value in DEFAULTS.items():
-                st.session_state[key] = copy.deepcopy(value)
-            st.rerun()
-        if st.button("⚙️ تنظیمات و امنیت حساب", use_container_width=True, key="vd_settings_shortcut"):
-            st.session_state.vd_tab = "تنظیمات"
-            st.rerun()
-        st.divider()
-        if st.button("＋ گفتگوی جدید", use_container_width=True, type="primary", key="vd_new_chat"):
+        st.markdown(
+            '<div class="vd-sidebar-brand"><span class="vd-sidebar-mark">⚡</span>'
+            '<span><b>ور دست</b><small>فضای هوشمند تو</small></span></div>',
+            unsafe_allow_html=True,
+        )
+        st.markdown(
+            f'<div class="vd-sidebar-user"><span class="vd-online-dot"></span>'
+            f'<span>{current_email()}</span></div>',
+            unsafe_allow_html=True,
+        )
+        if st.button("＋ گفتگوی تازه", use_container_width=True, type="primary", key="vd_new_chat"):
             create_new_chat()
             st.session_state.vd_tab = "چت"
             st.rerun()
-        st.markdown("### گفتگوهای اخیر")
-        term = st.text_input("جست‌وجوی گفتگو", key="vd_chat_search", placeholder="جست‌وجو...")
-        if not st.session_state.chats:
-            load_chats()
-        visible = [c for c in st.session_state.chats if not term.strip() or term.strip().lower() in (c.get("title") or "").lower()]
-        if not visible:
-            st.caption("گفتگویی پیدا نشد.")
-        for chat in visible:
-            cid = chat["id"]
-            title = (chat.get("title") or "گفتگوی تازه")[:28]
-            if st.button(("● " if cid == st.session_state.active_chat else "○ ") + title,
-                         key=f"vd_open_chat_{cid}", use_container_width=True):
-                st.session_state.active_chat = cid
-                st.session_state.vd_tab = "چت"
-                load_messages(cid)
+
+        st.markdown('<div class="vd-side-label">فضای کاری</div>', unsafe_allow_html=True)
+        nav_items = [
+            ("⌂", "خانه", "خانه"), ("◌", "گفتگو", "چت"),
+            ("✦", "ساختن", "ساختن"), ("▤", "کتابخانه", "کتابخانه"),
+            ("⌘", "آکادمی", "آکادمی"), ("⚙", "تنظیمات", "تنظیمات"),
+        ]
+        for symbol, label, target in nav_items:
+            active = st.session_state.get("vd_tab", "خانه") == target
+            if st.button(
+                f"{symbol}   {label}", key=f"vd_side_nav_{target}",
+                use_container_width=True, type="primary" if active else "secondary",
+            ):
+                st.session_state.vd_tab = target
                 st.rerun()
-        with st.expander("🎛 تنظیمات پاسخ", expanded=False):
+
+        with st.expander("گفتگوهای اخیر", expanded=True):
+            term = st.text_input("جست‌وجو", key="vd_chat_search", placeholder="عنوان گفتگو...")
+            if not st.session_state.chats:
+                load_chats()
+            visible = [
+                c for c in st.session_state.chats
+                if not term.strip() or term.strip().lower() in (c.get("title") or "").lower()
+            ]
+            if not visible:
+                st.caption("هنوز گفتگویی اینجا نیست.")
+            for chat in visible[:18]:
+                cid = chat["id"]
+                title = (chat.get("title") or "گفتگوی تازه")[:26]
+                if st.button(
+                    ("●  " if cid == st.session_state.active_chat else "　") + title,
+                    key=f"vd_open_chat_{cid}", use_container_width=True,
+                ):
+                    st.session_state.active_chat = cid
+                    st.session_state.vd_tab = "چت"
+                    load_messages(cid)
+                    st.rerun()
+
+        with st.expander("تنظیمات پاسخ", expanded=False):
             choices = ["موتور اصلی", "Claude"]
             current = st.session_state.get("model_choice", "موتور اصلی")
-            st.session_state.model_choice = st.selectbox("موتور پاسخ‌گویی", choices,
-                index=choices.index(current) if current in choices else 0)
+            st.session_state.model_choice = st.selectbox(
+                "موتور پاسخ‌گویی", choices,
+                index=choices.index(current) if current in choices else 0,
+            )
             if st.session_state.model_choice == "Claude" and not claude_client:
-                st.caption("برای فعال‌شدن Claude، کلید ANTHROPIC_API_KEY را در Render تنظیم کن.")
+                st.caption("Claude اختیاری است؛ برای فعال‌سازی باید کلید جداگانه تنظیم شود.")
             tones = ["دوستانه و روشن", "رسمی", "آموزشی و مرحله‌به‌مرحله", "خلاصه و مستقیم", "خلاق و ایده‌پرداز"]
-            st.session_state.tone = st.selectbox("لحن پاسخ", tones, index=tones.index(st.session_state.tone) if st.session_state.tone in tones else 0)
+            st.session_state.tone = st.selectbox(
+                "لحن پاسخ", tones,
+                index=tones.index(st.session_state.tone) if st.session_state.tone in tones else 0,
+            )
             langs = ["خودکار", "فارسی", "English"]
-            st.session_state.language = st.selectbox("زبان پاسخ", langs, index=langs.index(st.session_state.language) if st.session_state.language in langs else 0)
-            st.session_state.answer_mode = st.selectbox("حالت پاسخ", ["عادی", "آموزشی", "خلاق", "برنامه‌نویسی", "تحقیقاتی"])
-            st.session_state.answer_length = st.selectbox("طول پاسخ", ["کوتاه", "متوسط", "مفصل"], index=1)
-            st.session_state.temperature = st.slider("میزان خلاقیت", 0.0, 1.2, float(st.session_state.temperature), 0.1)
-            st.session_state.max_tokens = st.select_slider("حداکثر طول فنی پاسخ", [800, 1200, 1800, 2400, 3000], value=int(st.session_state.max_tokens))
-        st.caption("سایر تنظیمات حساب در صفحه تنظیمات برنامه قرار دارند.")
+            st.session_state.language = st.selectbox(
+                "زبان پاسخ", langs,
+                index=langs.index(st.session_state.language) if st.session_state.language in langs else 0,
+            )
+            st.session_state.answer_mode = st.selectbox(
+                "حالت پاسخ", ["عادی", "آموزشی", "خلاق", "برنامه‌نویسی", "تحقیقاتی"],
+            )
+            st.session_state.answer_length = st.selectbox(
+                "طول پاسخ", ["کوتاه", "متوسط", "مفصل"], index=1,
+            )
+            st.session_state.temperature = st.slider(
+                "میزان خلاقیت", 0.0, 1.2, float(st.session_state.temperature), 0.1,
+            )
+            st.session_state.max_tokens = st.select_slider(
+                "حداکثر طول پاسخ", [800, 1200, 1800, 2400, 3000],
+                value=int(st.session_state.max_tokens),
+            )
+        st.divider()
+        left, right = st.columns(2)
+        with left:
+            if st.button("⚙ تنظیمات", key="vd_settings_shortcut", use_container_width=True):
+                st.session_state.vd_tab = "تنظیمات"
+                st.rerun()
+        with right:
+            if st.button("خروج", key="vd_logout", use_container_width=True):
+                clear_persisted_auth()
+                try:
+                    supabase.auth.sign_out()
+                except Exception:
+                    pass
+                for key, value in DEFAULTS.items():
+                    st.session_state[key] = copy.deepcopy(value)
+                st.rerun()
 
 
 # ============================================================
@@ -1462,38 +1566,51 @@ def render_sidebar() -> None:
 
 def render_message_actions(index: int, message: dict[str, Any]) -> None:
     content = message.get("content", "")
-    cols = st.columns([.7, .7, .7, .7, .7, 4])
+    cols = st.columns([1, 1, 1, 1, 1, 1], gap="small")
     with cols[0]:
-        if st.button("📋", key=f"copy_{index}", help="نمایش متن برای کپی"):
+        if st.button("▢", key=f"copy_{index}", help="نمایش متن برای کپی"):
             st.session_state[f"copy_show_{index}"] = not st.session_state.get(f"copy_show_{index}", False)
     with cols[1]:
-        if st.button("👍", key=f"like_{index}"):
+        if st.button("👍", key=f"like_{index}", help="پسندیدم"):
             store_feedback(message, "like", index)
     with cols[2]:
-        if st.button("👎", key=f"dislike_{index}"):
+        if st.button("👎", key=f"dislike_{index}", help="نپسندیدم"):
             store_feedback(message, "dislike", index)
     with cols[3]:
-        if st.button("🔊", key=f"speak_{index}"):
+        if st.button("🔊", key=f"speak_{index}", help="خواندن پاسخ"):
             try:
                 st.audio(make_tts(content, st.session_state.language), format="audio/mp3")
             except Exception as exc:
                 show_error("تبدیل متن به صدا ناموفق بود", exc)
     with cols[4]:
-        if st.button("🔖", key=f"bookmark_{index}", help="نشانک‌گذاری"):
-            toggle_bookmark(message)
+        if st.button("↗", key=f"share_{index}", help="آماده‌سازی متن برای اشتراک"):
+            st.session_state[f"share_show_{index}"] = not st.session_state.get(f"share_show_{index}", False)
+    with cols[5]:
+        if st.button("⋯", key=f"more_{index}", help="عملیات بیشتر"):
+            st.session_state[f"more_show_{index}"] = not st.session_state.get(f"more_show_{index}", False)
 
     if st.session_state.get(f"copy_show_{index}", False):
         st.code(content, language=None)
-
-    with st.expander("🛠 ابزارهای ویرایش پاسخ", expanded=False):
+    if st.session_state.get(f"share_show_{index}", False):
+        st.caption("متن زیر را برای اشتراک انتخاب و کپی کن.")
+        st.text_area("متن پاسخ", value=content, height=110, key=f"share_text_{index}")
+    if st.session_state.get(f"more_show_{index}", False):
+        more_left, more_right = st.columns(2)
+        with more_left:
+            if st.button("🔖 نشانک‌گذاری", key=f"bookmark_{index}", use_container_width=True):
+                toggle_bookmark(message)
+        with more_right:
+            if st.button("بستن", key=f"close_more_{index}", use_container_width=True):
+                st.session_state[f"more_show_{index}"] = False
         actions = ["ساده‌سازی", "خلاصه‌سازی", "ادامه پاسخ", "نکته‌برداری", "خودارزیابی و اصلاح"]
-        selected = st.selectbox("عملیات", actions, key=f"transform_select_{index}")
-        if st.button("اجرای عملیات روی این پاسخ", key=f"transform_{index}"):
+        selected = st.selectbox("ویرایش این پاسخ", actions, key=f"transform_select_{index}")
+        if st.button("اجرای عملیات", key=f"transform_{index}", use_container_width=True):
             try:
                 with st.spinner("در حال پردازش..."):
                     transformed = transform_answer(selected, content)
-                st.session_state.messages.append({"role": "assistant", "content": f"### {selected}\n\n{transformed}"})
-                save_message("assistant", f"### {selected}\n\n{transformed}")
+                result_text = f"### {selected}\n\n{transformed}"
+                st.session_state.messages.append({"role": "assistant", "content": result_text})
+                save_message("assistant", result_text)
                 safe_rerun()
             except Exception as exc:
                 show_error("ویرایش پاسخ ناموفق بود", exc)
@@ -5088,29 +5205,82 @@ def render_game_studio() -> None:
 # WORKSPACE NAVIGATION
 # ============================================================
 def render_bottom_navigation() -> None:
-    options=["⌂ خانه","▤ چت","＋ ساختن","▥ کتابخانه","♧ آکادمی"]
-    labels={"⌂ خانه":"خانه","▤ چت":"چت","＋ ساختن":"ساختن","▥ کتابخانه":"کتابخانه","♧ آکادمی":"آکادمی"}
+    options=["⌂ خانه","▤ چت","＋ ساختن","▥ کتابخانه","♧ آکادمی","⚙ تنظیمات"]
+    labels={"⌂ خانه":"خانه","▤ چت":"چت","＋ ساختن":"ساختن","▥ کتابخانه":"کتابخانه","♧ آکادمی":"آکادمی","⚙ تنظیمات":"تنظیمات"}
     current=st.session_state.get("vd_tab","خانه")
     reverse={v:k for k,v in labels.items()}
     selected=st.radio("ناوبری اصلی",options,index=options.index(reverse.get(current,"⌂ خانه")),horizontal=True,key="vd_bottom_nav",label_visibility="collapsed")
     st.session_state["vd_tab"]=labels[selected]
 
 def render_home_workspace() -> None:
-    st.markdown('<div class="vd-eyebrow">VARDAST · YOUR AI WORKSPACE</div><div class="vd-heading">همه ابزارها، یک‌جا</div><div class="vd-muted">از گفتگو و یادگیری تا ساخت تصویر، صدا، موسیقی و پروژه‌های هوشمند.</div>',unsafe_allow_html=True)
-    st.markdown("### ابزارهای اصلی")
-    cards=[("💬","چت هوشمند","گفتگو، فایل، تصویر و صدا","چت",""),("🎨","تصویرسازی","ساخت و ویرایش تصویر","ساختن","استودیوی تصویرسازی"),("🎵","موسیقی","طراحی قطعه و پرامپت موسیقی","ساختن","استودیوی موسیقی"),("🎙️","صوت و گفتار","ابزارهای صوتی و تبدیل گفتار","ساختن","استودیوی صوت هوشمند"),("💻","برنامه‌نویسی","ساخت پروژه و کدنویسی","ساختن","استودیوی برنامه‌نویسی"),("🤖","دستیارساز","طراحی دستیار تخصصی","ساختن","سازنده دستیار"),("📚","کتابخانه دانش","منابع و اسناد","کتابخانه",""),("🎓","آکادمی","یادگیری و معلم خصوصی","آکادمی","")]
-    cols=st.columns(2)
-    for i,(icon,title,desc,tab,tool) in enumerate(cards):
-        with cols[i%2]:
-            st.markdown(f'<div class="vd-card"><div class="vd-card-title">{icon} {title}</div><div class="vd-card-desc">{desc}</div></div>',unsafe_allow_html=True)
-            if st.button("ورود",key=f"vd_home_{i}",use_container_width=True):
-                st.session_state.vd_tab=tab
-                if tool: st.session_state.vd_create_tool=tool
+    st.markdown(
+        """
+        <div class="vd-home-hero">
+          <div class="vd-hero-copy">
+            <div class="vd-eyebrow">VARDAST · YOUR AI SPACE</div>
+            <div class="vd-heading">سلام، آماده‌ای چیزی بسازیم؟</div>
+            <div class="vd-muted">از یک سؤال کوچک تا یک پروژه کامل؛ از همین‌جا شروع کن.</div>
+            <div class="vd-hero-tags"><span>گفتگو</span><span>یادگیری</span><span>خلق ایده</span></div>
+          </div>
+          <div class="vd-bot-stage">
+            <div class="vd-bot-glow"></div>
+            <div class="vd-bot"><div class="vd-bot-antenna"></div><div class="vd-bot-face"><i></i><i></i><b></b></div><div class="vd-bot-ear left"></div><div class="vd-bot-ear right"></div></div>
+            <div class="vd-bot-shadow"></div>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    st.markdown("#### با ور دست شروع کن")
+    quick_prompt = st.text_input(
+        "پیامت را بنویس", key="vd_home_quick_prompt",
+        placeholder="هر چیزی می‌خواهی بپرس یا بساز...", label_visibility="collapsed",
+    )
+    if st.button("شروع گفتگو  ↗", type="primary", key="vd_home_quick_send", use_container_width=True):
+        if not quick_prompt.strip():
+            st.info("اول یک سؤال یا ایده بنویس.")
+        else:
+            if not st.session_state.get("active_chat"):
+                create_new_chat()
+            if st.session_state.get("active_chat"):
+                st.session_state.vd_tab = "چت"
+                handle_user_prompt(quick_prompt)
+                st.session_state.vd_home_quick_prompt = ""
+                safe_rerun()
+
+    st.markdown("#### فضاهای ور دست")
+    cards = [
+        ("💬", "گفتگوی هوشمند", "پرسش، فایل، تصویر و صدا", "چت", ""),
+        ("🎨", "استودیوی تصویر", "ساخت و ویرایش تصویر", "ساختن", "استودیوی تصویرسازی"),
+        ("🎓", "آکادمی هوشمند", "یادگیری و معلم خصوصی", "آکادمی", ""),
+        ("🧩", "ابزارهای خلاق", "وب، کد، صوت و پروژه", "ساختن", "استودیوی برنامه‌نویسی"),
+        ("📚", "کتابخانه دانش", "منابع و اسناد شخصی", "کتابخانه", ""),
+        ("🤖", "دستیارساز", "ساخت دستیارهای تخصصی", "ساختن", "سازنده دستیار"),
+    ]
+    cols = st.columns(2)
+    for i, (icon, title, desc, tab, tool) in enumerate(cards):
+        with cols[i % 2]:
+            st.markdown(
+                f'<div class="vd-organic-card vd-organic-{i%3}"><div class="vd-card-icon">{icon}</div>'
+                f'<div class="vd-card-title">{title}</div><div class="vd-card-desc">{desc}</div></div>',
+                unsafe_allow_html=True,
+            )
+            if st.button("باز کردن  ↗", key=f"vd_home_{i}", use_container_width=True):
+                if tab == "چت" and not st.session_state.get("active_chat"):
+                    create_new_chat()
+                st.session_state.vd_tab = tab
+                if tool:
+                    st.session_state.vd_create_tool = tool
+                    st.session_state.vd_create_select = tool
+                    st.session_state.app_section = tool
+                    st.session_state.vd_open_studio_active = True
                 st.rerun()
-    st.markdown("### وضعیت حساب")
-    x,y=st.columns(2)
-    x.metric("گفتگوهای بارگذاری‌شده",len(st.session_state.get("chats",[])))
-    y.metric("موتور هوش مصنوعی",AI_PROVIDER_LABEL)
+
+    st.markdown("#### نمای کلی")
+    x, y = st.columns(2)
+    x.metric("گفتگوهای ذخیره‌شده", len(st.session_state.get("chats", [])))
+    y.metric("موتور اصلی", AI_PROVIDER_LABEL)
+
 
 def render_multi_ai_desk() -> None:
     _vd_studio_head("🧠", "میز هوش مصنوعی چندمدلی", "یک درخواست را با موتور اصلی و Claude مقایسه کن.")
@@ -5551,7 +5721,10 @@ def apply_vardast_appearance() -> None:
     .vd-heading{font-size:1.22rem!important}.vd-card{padding:12px 14px!important;min-height:84px!important}
     .vd-card-title{font-size:.92rem!important}.vd-card-desc{font-size:.78rem!important}
     div[data-testid="stChatMessage"]{padding:.68rem .8rem!important;margin-bottom:.55rem!important}
-    .stMarkdown p,.stMarkdown li{font-size:.91rem;line-height:1.62}
+    .stMarkdown p,.stMarkdown li{font-size:.86rem;line-height:1.58}
+    .vd-home-hero{padding:15px!important;border-radius:23px 14px 25px 12px!important}
+    .vd-bot-stage{transform:scale(.88);transform-origin:center right}
+    .vd-organic-card{min-height:108px;padding:12px!important}
     .stButton>button,.stDownloadButton>button,.stFormSubmitButton>button{min-height:2.2rem!important;font-size:.86rem!important}
     """ if compact else ""
     light_css = """
@@ -5576,8 +5749,8 @@ def apply_vardast_appearance() -> None:
 
 def main() -> None:
     apply_vardast_appearance()
-    if EncryptedCookieManager and COOKIE_PASSWORD and not VD_COOKIE_READY:
-        st.info("در حال آماده‌سازی نشست امن مرورگر...")
+    if EncryptedCookieManager and COOKIE_PASSWORD and VD_COOKIES is not None and not VD_COOKIE_READY:
+        st.info("در حال آماده‌سازی نشست مرورگر؛ اگر این پیام ماندگار شد، صفحه را یک‌بار تازه‌سازی کن.")
         st.stop()
     if not st.session_state.user:
         restore_auth_session()
