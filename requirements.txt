@@ -11,4 +11,4 @@ reportlab>=4.2.0
 arabic-reshaper>=3.0.0
 python-bidi>=0.4.2
 google-genai>=1.0.0
-st-cookies-manager>=0.2.2,<0.3.0
+streamlit-cookies-manager==0.2.0
