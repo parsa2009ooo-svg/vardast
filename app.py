@@ -3,11 +3,9 @@
 Vardast | ور دست
 Streamlit + 1xAi/DeepSeek primary + Groq secondary + Supabase + Pollinations
 Creator: سید محمد پارسا حسینی
-
 Run:
     pip install -r requirements.txt
     streamlit run app.py
-
 Environment variables:
     AI_PROVIDER=1xai (primary) or groq (secondary)
     ONEXAI_API_KEY, ONEXAI_BASE_URL, ONEXAI_MODEL, ONEXAI_VISION_MODEL
@@ -21,9 +19,7 @@ Environment variables:
     COOKIE_PASSWORD (recommended: long random secret for persistent encrypted login)
     # No paid image API key required; free public image endpoint is used.
 """
-
 from __future__ import annotations
-
 import base64
 import copy
 import hashlib
@@ -33,6 +29,7 @@ import os
 import re
 import tempfile
 import time
+import uuid
 import urllib.parse
 import zipfile
 import xml.etree.ElementTree as ET
@@ -40,7 +37,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 from datetime import datetime, timezone
 from typing import Any, Optional
-
+from types import SimpleNamespace
 import requests
 import streamlit as st
 import streamlit.components.v1 as components
@@ -49,6 +46,7 @@ try:
     from st_cookies_manager import EncryptedCookieManager
 except Exception as _cookie_import_exc:
     EncryptedCookieManager = None
+
     COOKIE_IMPORT_ERROR = f"{type(_cookie_import_exc).__name__}: {str(_cookie_import_exc)[:240]}"
 from gtts import gTTS
 from openai import OpenAI
@@ -68,21 +66,20 @@ from pptx.util import Inches, Pt
 # ============================================================
 # 1. CONFIG + DESIGN
 # ============================================================
-
 st.set_page_config(
     page_title="ور دست | دستیار هوشمند",
     page_icon="⚡",
     layout="wide",
     initial_sidebar_state="expanded",
 )
-
 APP_NAME = "ور دست"
 APP_VERSION = "Vardast 7.2 | Responsive Workspace"
 CREATOR = "سید محمد پارسا حسینی"
 MAX_PDF_BYTES = 30 * 1024 * 1024
 MAX_TEXT_BYTES = 20 * 1024 * 1024
 MAX_OFFICE_BYTES = 25 * 1024 * 1024
-
+USER_LIBRARY_BUCKET = "vardast-private"
+MAX_LIBRARY_ASSET_BYTES = 50 * 1024 * 1024
 # Reuse HTTP connections and retry only safe GET requests. This reduces connection
 # setup overhead and makes public image/market/font requests more resilient.
 HTTP = requests.Session()
@@ -94,26 +91,23 @@ _http_retry = Retry(
 )
 HTTP.mount("https://", HTTPAdapter(max_retries=_http_retry, pool_connections=12, pool_maxsize=12))
 HTTP.mount("http://", HTTPAdapter(max_retries=_http_retry, pool_connections=4, pool_maxsize=4))
-
 # AI provider configuration:
 # Primary option: 1xAi gateway + DeepSeek (Iran-friendly access route).
 # Secondary option: Groq. Change AI_PROVIDER to "groq" in Render to use it.
 AI_PROVIDER = os.getenv("AI_PROVIDER", "1xai").strip().lower()
+
 if AI_PROVIDER not in {"1xai", "groq"}:
     AI_PROVIDER = "1xai"
-
 ONEXAI_API_KEY = os.getenv("ONEXAI_API_KEY", "").strip()
 ONEXAI_BASE_URL = os.getenv("ONEXAI_BASE_URL", "https://1xai.ir/v1").strip().rstrip("/")
 ONEXAI_MODEL = os.getenv("ONEXAI_MODEL", "deepseek-flash").strip()
 ONEXAI_VISION_MODEL = os.getenv("ONEXAI_VISION_MODEL", "").strip()
 ONEXAI_TRANSCRIPTION_MODEL = os.getenv("ONEXAI_TRANSCRIPTION_MODEL", "whisper-1").strip()
-
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
 GROQ_VISION_MODEL = os.getenv("GROQ_VISION_MODEL", "").strip()
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
 ANTHROPIC_MODEL = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-5-20250929").strip()
-
 if AI_PROVIDER == "1xai":
     AI_PROVIDER_LABEL = "1xAi / DeepSeek"
     AI_MODEL = ONEXAI_MODEL
@@ -126,13 +120,11 @@ else:
     AI_VISION_MODEL = GROQ_VISION_MODEL
     AI_TRANSCRIPTION_MODEL = "whisper-large-v3-turbo"
     AI_KEY_ENV = "GROQ_API_KEY"
-
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_IMAGE_MODEL = os.getenv("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image").strip()
 GEMINI_DOC_MODEL = os.getenv("GEMINI_DOC_MODEL", "gemini-3.8-flash").strip()
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
 SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "").strip()
-
 SYSTEM_PROMPT = """
 تو «ور دست» هستی؛ یک دستیار هوشمند دقیق، خوش‌برخورد و کاربردی.
 به زبان کاربر پاسخ بده. اگر کاربر فارسی نوشت، فارسی روان و قابل فهم بنویس.
@@ -141,16 +133,14 @@ SYSTEM_PROMPT = """
 اگر پاسخ را نمی‌دانی، صادقانه بگو و اطلاعات ساختگی نساز.
 برای کد، تا جای ممکن کد کامل، قابل اجرا و همراه با توضیح کوتاه ارائه کن.
 """
-
 PERSEPOLIS_IMAGE = (
     "https://upload.wikimedia.org/wikipedia/commons/thumb/6/6f/"
     "Persepolis_24.jpg/1200px-Persepolis_24.jpg"
 )
-
 st.markdown(
     """
-
 <style>
+
 @import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap');
 :root {
  --vd-bg:#0c1220; --vd-line:rgba(255,255,255,.12);
@@ -198,6 +188,7 @@ div[data-testid="stChatMessage"] {
  border-radius:13px!important;color:#f5f7ff!important;
 }
 .stButton>button,.stDownloadButton>button,.stFormSubmitButton>button {
+
  border-radius:13px!important;border:1px solid rgba(164,190,235,.22)!important;
  min-height:2.65rem!important;font-weight:650!important;
  background:linear-gradient(145deg,rgba(45,67,108,.96),rgba(31,49,82,.96))!important;
@@ -246,6 +237,7 @@ div[class*="st-key-vd_bottom_nav"] label {
 }
 div[class*="st-key-vd_bottom_nav"] [data-testid="stMarkdownContainer"] p {margin:0}
 hr {border-color:rgba(165,188,225,.14)!important}
+
 small,.small-muted {color:var(--vd-muted)}
 @media(max-width:900px) {
  .block-container{padding-left:1rem;padding-right:1rem}
@@ -259,7 +251,6 @@ small,.small-muted {color:var(--vd-muted)}
  .vd-card{padding:14px;min-height:100px}
  div[data-testid="stChatMessage"]{padding:.8rem!important}
 }
-
 .vd-home-hero{position:relative;display:flex;align-items:center;justify-content:space-between;gap:14px;overflow:hidden;padding:clamp(16px,3vw,28px);margin:4px 0 22px;border:1px solid rgba(166,198,246,.2);border-radius:30px 18px 34px 14px;background:radial-gradient(circle at 82% 18%,rgba(75,139,220,.25),transparent 34%),linear-gradient(125deg,rgba(24,35,62,.98),rgba(25,57,91,.94));box-shadow:0 16px 42px rgba(0,0,0,.2)}
 .vd-home-hero .vd-heading{font-size:clamp(1.25rem,3vw,1.8rem);margin:.35rem 0}.vd-hero-copy{position:relative;z-index:2;max-width:70%}
 .vd-hero-tags{display:flex;gap:7px;flex-wrap:wrap;margin-top:13px}.vd-hero-tags span{font-size:.72rem;padding:5px 11px;border:1px solid rgba(180,210,255,.2);border-radius:999px;background:rgba(255,255,255,.06);color:#d9e8ff}
@@ -273,7 +264,8 @@ small,.small-muted {color:var(--vd-muted)}
 .vd-bot-ear{position:absolute;top:24px;width:9px;height:25px;border-radius:7px;background:#83a7d4}.vd-bot-ear.left{left:-6px}.vd-bot-ear.right{right:-6px}
 .vd-bot-shadow{position:absolute;bottom:9px;width:68px;height:10px;border-radius:50%;background:rgba(0,0,0,.28);filter:blur(5px);animation:vdShadow 3s ease-in-out infinite}
 @keyframes vdFloat{0%,100%{transform:translateY(0) rotate(-2deg)}50%{transform:translateY(-9px) rotate(2deg)}}@keyframes vdShadow{0%,100%{transform:scale(1);opacity:.5}50%{transform:scale(.78);opacity:.25}}@keyframes vdGlow{0%,100%{transform:scale(.92);opacity:.65}50%{transform:scale(1.12);opacity:1}}@keyframes vdBlink{0%,46%,50%,100%{transform:scaleY(1)}48%{transform:scaleY(.12)}}
-.vd-organic-card{min-height:120px;padding:15px 16px;margin:0 0 9px;border:1px solid rgba(172,199,240,.15);background:linear-gradient(145deg,rgba(30,47,76,.96),rgba(17,29,49,.97));box-shadow:0 8px 22px rgba(0,0,0,.13)}
+.vd-organic-card{min-height:120px;padding:15px 16px;margin:0 0 9px;border:1px solid rgba(172,199,240,.15);
+background:linear-gradient(145deg,rgba(30,47,76,.96),rgba(17,29,49,.97));box-shadow:0 8px 22px rgba(0,0,0,.13)}
 .vd-organic-0{border-radius:23px 13px 25px 12px}.vd-organic-1{border-radius:13px 26px 12px 25px}.vd-organic-2{border-radius:25px 12px 17px 28px}
 .vd-card-icon{font-size:1.35rem;margin-bottom:7px}.vd-organic-card .vd-card-title{font-size:.92rem;font-weight:750}.vd-organic-card .vd-card-desc{font-size:.77rem;line-height:1.55;margin-top:4px}
 .vd-sidebar-brand{display:flex;align-items:center;gap:11px;padding:7px 4px 14px}.vd-sidebar-mark{display:grid;place-items:center;width:39px;height:39px;border-radius:14px 10px 15px 9px;background:linear-gradient(145deg,#4c85d8,#274b82);font-size:1.2rem}
@@ -290,9 +282,7 @@ div[data-testid="stSidebar"] .stButton>button[kind="primary"]{background:linear-
 .stTabs [data-baseweb="tab"]{font-size:.82rem!important;padding:8px 10px!important}
 .stButton>button,.stDownloadButton>button,.stFormSubmitButton>button{border-radius:13px 18px 12px 17px!important}
 .stTextInput input,.stTextArea textarea{border-radius:13px 18px 12px 17px!important}
-
 </style>
-
 """,
     unsafe_allow_html=True,
 )
@@ -301,8 +291,8 @@ div[data-testid="stSidebar"] .stButton>button[kind="primary"]{background:linear-
 # ============================================================
 # 2. CLIENTS + SESSION STATE
 # ============================================================
-
 @st.cache_resource
+
 def get_claude_client():
     if not ANTHROPIC_API_KEY or Anthropic is None:
         return None
@@ -310,25 +300,104 @@ def get_claude_client():
 
 
 @st.cache_resource
-def get_ai_client() -> Optional[OpenAI]:
-    """Create the selected OpenAI-compatible AI client with transient retries."""
-    if AI_PROVIDER == "1xai":
+def get_ai_client(provider: str = AI_PROVIDER) -> Optional[OpenAI]:
+    """Create one OpenAI-compatible provider client; clients are shared safely."""
+    provider = (provider or "1xai").strip().lower()
+    if provider == "1xai":
         if not ONEXAI_API_KEY:
             return None
-        return OpenAI(
-            api_key=ONEXAI_API_KEY,
-            base_url=ONEXAI_BASE_URL,
-            timeout=90.0,
-            max_retries=3,
+        return OpenAI(api_key=ONEXAI_API_KEY, base_url=ONEXAI_BASE_URL,
+                      timeout=(12.0, 75.0), max_retries=2)
+    if provider == "groq":
+        if not GROQ_API_KEY:
+            return None
+        return OpenAI(api_key=GROQ_API_KEY, base_url="https://api.groq.com/openai/v1",
+                      timeout=(12.0, 75.0), max_retries=2)
+    return None
+
+
+def _retryable_ai_error(exc: Exception) -> bool:
+    """Fallback only for transient transport/service failures, not bad credentials."""
+    status = getattr(exc, "status_code", None) or getattr(exc, "status", None)
+    if isinstance(status, int) and (status in {408, 409, 425, 429} or status >= 500):
+        return True
+    name = type(exc).__name__.lower()
+    return any(token in name for token in (
+        "timeout", "connection", "ratelimit", "internalserver", "serviceunavailable",
+    ))
+
+
+def _fallback_model_name(model: str) -> Optional[str]:
+    """Translate primary model aliases to a configured secondary-provider model."""
+    model = str(model or "")
+    if AI_PROVIDER == "1xai":
+        if model and model in {ONEXAI_VISION_MODEL, AI_VISION_MODEL}:
+            return GROQ_VISION_MODEL or None
+        if model and model in {ONEXAI_TRANSCRIPTION_MODEL, "whisper-1"}:
+            return "whisper-large-v3-turbo"
+        return GROQ_MODEL or None
+    if model and model in {GROQ_VISION_MODEL, AI_VISION_MODEL}:
+        return ONEXAI_VISION_MODEL or None
+    if model and model in {"whisper-large-v3", "whisper-large-v3-turbo"}:
+        return ONEXAI_TRANSCRIPTION_MODEL or None
+    return ONEXAI_MODEL or None
+
+
+class _FallbackCreate:
+    def __init__(self, primary_method, fallback_method):
+        self.primary_method = primary_method
+        self.fallback_method = fallback_method
+
+    def create(self, **kwargs):
+        if self.primary_method is None:
+            if self.fallback_method is None:
+                raise RuntimeError("هیچ سرویس هوش مصنوعی با کلید معتبر پیکربندی نشده است.")
+            alternate = dict(kwargs)
+            if "model" in alternate:
+                alternate_model = _fallback_model_name(alternate["model"])
+                if not alternate_model:
+                    raise RuntimeError("مدل جایگزین متناظر تنظیم نشده است؛ مدل بینایی/صوتی را در Environment Variables مشخص کن.")
+                alternate["model"] = alternate_model
+            return self.fallback_method(**alternate)
+        try:
+            return self.primary_method(**kwargs)
+        except Exception as primary_error:
+            if self.fallback_method is None or not _retryable_ai_error(primary_error):
+                raise
+            alternate = dict(kwargs)
+            if "model" in alternate:
+                alternate_model = _fallback_model_name(alternate["model"])
+                if not alternate_model:
+                    raise primary_error
+                alternate["model"] = alternate_model
+            try:
+                return self.fallback_method(**alternate)
+            except Exception as fallback_error:
+                raise RuntimeError(
+                    "سرویس اصلی و سرویس پشتیبان هر دو ناموفق بودند. "
+                    f"خطای اصلی: {type(primary_error).__name__}; "
+                    f"خطای پشتیبان: {type(fallback_error).__name__}. "
+                    "کلیدها، نام مدل‌ها، سهمیه و وضعیت سرویس‌ها را بررسی کن."
+                ) from fallback_error
+
+
+class _FallbackOpenAIProxy:
+    """Drop-in proxy preserving existing groq.chat/audio call sites."""
+    def __init__(self, primary, fallback):
+        pchat = getattr(getattr(primary, "chat", None), "completions", None)
+        fchat = getattr(getattr(fallback, "chat", None), "completions", None)
+        paudio = getattr(primary, "audio", None)
+        faudio = getattr(fallback, "audio", None)
+        self.chat = SimpleNamespace(completions=_FallbackCreate(
+            getattr(pchat, "create", None), getattr(fchat, "create", None)))
+        self.audio = SimpleNamespace(
+            transcriptions=SimpleNamespace(create=_FallbackCreate(
+                getattr(getattr(paudio, "transcriptions", None), "create", None),
+                getattr(getattr(faudio, "transcriptions", None), "create", None))),
+            translations=SimpleNamespace(create=_FallbackCreate(
+                getattr(getattr(paudio, "translations", None), "create", None),
+                getattr(getattr(faudio, "translations", None), "create", None))),
         )
-    if not GROQ_API_KEY:
-        return None
-    return OpenAI(
-        api_key=GROQ_API_KEY,
-        base_url="https://api.groq.com/openai/v1",
-        timeout=90.0,
-        max_retries=3,
-    )
 
 
 def get_supabase_client() -> Optional[Client]:
@@ -345,18 +414,22 @@ except Exception as _claude_exc:
     claude_client = None
     CLIENT_INIT_ERRORS["claude"] = str(_claude_exc)[:300]
 try:
-    groq = get_ai_client()  # Legacy variable name retained to avoid disturbing existing features.
+    _primary_provider = AI_PROVIDER
+    _secondary_provider = "groq" if AI_PROVIDER == "1xai" else "1xai"
+    _primary_ai_client = get_ai_client(_primary_provider)
+    _secondary_ai_client = get_ai_client(_secondary_provider)
+    groq = _FallbackOpenAIProxy(_primary_ai_client, _secondary_ai_client) \
+        if (_primary_ai_client or _secondary_ai_client) else None
 except Exception as _client_exc:
     groq = None
-    CLIENT_INIT_ERRORS["ai"] = str(_client_exc)[:300]
-
-# Audio transcription uses the selected provider's compatible audio endpoint.
+    _primary_ai_client = None
+    _secondary_ai_client = None
+    CLIENT_INIT_ERRORS["ai"] = f"{type(_client_exc).__name__}: {str(_client_exc)[:240]}"
+# Legacy aliases retained for all audio and studio call sites.
 groq_audio = groq
-
 # The Supabase client is attached to this browser's Streamlit session below,
 # never shared globally between different users.
 supabase = None
-
 DEFAULTS = {
     "user": None, "access_token": None, "active_chat": None,
     "messages": [], "chats": [], "tone": "دوستانه و روشن",
@@ -384,7 +457,6 @@ DEFAULTS = {
 for key, value in DEFAULTS.items():
     if key not in st.session_state:
         st.session_state[key] = copy.deepcopy(value)
-
 if "_vd_supabase_client" not in st.session_state:
     try:
         st.session_state["_vd_supabase_client"] = get_supabase_client()
@@ -392,15 +464,16 @@ if "_vd_supabase_client" not in st.session_state:
         st.session_state["_vd_supabase_client"] = None
         CLIENT_INIT_ERRORS["supabase"] = str(_client_exc)[:300]
 supabase = st.session_state.get("_vd_supabase_client")
-
 # Encrypted cookie persistence for Supabase refresh tokens. Set COOKIE_PASSWORD in Render.
 COOKIE_PASSWORD = os.getenv("COOKIE_PASSWORD", "").strip()
-if not COOKIE_PASSWORD and SUPABASE_ANON_KEY:
-    COOKIE_PASSWORD = hashlib.sha256((SUPABASE_ANON_KEY + SUPABASE_URL + "vardast-session").encode()).hexdigest()
+if COOKIE_PASSWORD and len(COOKIE_PASSWORD) < 32:
+    # Require a long independent secret; never derive it from a public API key.
+    COOKIE_PASSWORD = ""
 VD_COOKIES = None
 VD_COOKIE_READY = False
 if EncryptedCookieManager and COOKIE_PASSWORD:
     try:
+
         VD_COOKIES = EncryptedCookieManager(prefix="vardast/", password=COOKIE_PASSWORD)
         VD_COOKIE_READY = bool(VD_COOKIES.ready())
     except Exception:
@@ -460,7 +533,6 @@ def persist_auth_session(session_obj) -> None:
         if token:
             VD_COOKIES["refresh_token"] = token
             VD_COOKIES.save()
-
 def restore_auth_session() -> bool:
     if st.session_state.get("user") or not supabase or not VD_COOKIES:
         return bool(st.session_state.get("user"))
@@ -481,7 +553,6 @@ def restore_auth_session() -> bool:
         except Exception:
             pass
     return False
-
 def clear_persisted_auth() -> None:
     if VD_COOKIES:
         try:
@@ -489,17 +560,16 @@ def clear_persisted_auth() -> None:
             VD_COOKIES.save()
         except Exception:
             pass
-
 # ============================================================
 # 3. AUTHENTICATION
 # ============================================================
-
 def auth_screen() -> None:
     st.markdown(
         """
         <div class="vd-auth-shell">
           <div class="vd-auth-orb">⚡</div>
           <div class="vd-auth-kicker">YOUR PERSONAL AI SPACE</div>
+
           <div class="vd-auth-title">ور دست</div>
           <div class="vd-auth-subtitle">ایده‌ات را به گفت‌وگو، یادگیری و ساختن تبدیل کن.</div>
         </div>
@@ -509,10 +579,10 @@ def auth_screen() -> None:
     if supabase is None:
         st.error("اتصال حساب کاربری تنظیم نشده است. تنظیمات Supabase را در Render بررسی کن.")
         return
-    if EncryptedCookieManager is None:
+    if EncryptedCookieManager is None or not COOKIE_PASSWORD:
         detail = f" جزئیات: {COOKIE_IMPORT_ERROR}" if COOKIE_IMPORT_ERROR else ""
-        st.warning("مدیریت نشست مرورگر بارگذاری نشد؛ ورود فعلی کار می‌کند اما ماندگاری ورود پس از بستن برنامه فعال نیست." + detail)
-
+        reason = "بسته مدیریت Cookie نصب نیست" if EncryptedCookieManager is None else "COOKIE_PASSWORD مستقل و حداقل ۳۲ کاراکتری تنظیم نشده است"
+        st.warning(f"{reason}؛ ورود فعلی کار می‌کند اما ماندگاری ورود پس از بستن برنامه فعال نیست." + detail)
     login_tab, signup_tab, recovery_tab = st.tabs(["ورود", "ایجاد حساب", "بازیابی رمز عبور"])
     with login_tab:
         st.markdown('<div class="vd-auth-panel"><div class="vd-auth-panel-title">خوش برگشتی</div><div class="vd-auth-panel-note">برای ادامه، وارد حساب خودت شو.</div></div>', unsafe_allow_html=True)
@@ -537,7 +607,6 @@ def auth_screen() -> None:
                     safe_rerun()
                 except Exception as exc:
                     show_error("ورود انجام نشد", exc)
-
     with signup_tab:
         st.markdown('<div class="vd-auth-panel"><div class="vd-auth-panel-title">حساب تازه بساز</div><div class="vd-auth-panel-note">چند ثانیه تا شروع فضای کاری شخصی‌ات.</div></div>', unsafe_allow_html=True)
         with st.form("vardast_signup_form", clear_on_submit=False):
@@ -547,6 +616,7 @@ def auth_screen() -> None:
             submitted = st.form_submit_button("ایجاد حساب  ✦", use_container_width=True, type="primary")
         if submitted:
             if not email_new.strip():
+
                 st.warning("ایمیل را وارد کن.")
             elif len(password_new) < 8:
                 st.warning("رمز عبور باید حداقل ۸ کاراکتر باشد.")
@@ -565,7 +635,6 @@ def auth_screen() -> None:
                         st.success("حساب ساخته شد. ایمیل تأیید را بررسی کن و سپس وارد شو.")
                 except Exception as exc:
                     show_error("ساخت حساب انجام نشد", exc)
-
     with recovery_tab:
         st.markdown('<div class="vd-auth-panel"><div class="vd-auth-panel-title">رمزت را بازیابی کن</div><div class="vd-auth-panel-note">پیوند بازیابی به ایمیلت ارسال می‌شود.</div></div>', unsafe_allow_html=True)
         with st.form("vardast_recovery_form"):
@@ -585,7 +654,6 @@ def auth_screen() -> None:
 # ============================================================
 # 4. CHAT DATABASE
 # ============================================================
-
 def load_chats() -> list[dict[str, Any]]:
     if not db_ready():
         return []
@@ -594,6 +662,7 @@ def load_chats() -> list[dict[str, Any]]:
             supabase.table("conversations")
             .select("id,title,created_at,updated_at")
             .eq("user_id", current_user_id())
+
             .order("updated_at", desc=True).execute()
         )
         st.session_state.chats = response.data or []
@@ -642,6 +711,7 @@ def create_new_chat() -> None:
         result = supabase.table("conversations").insert(
             {"user_id": current_user_id(), "title": "گفتگوی تازه"}
         ).execute()
+
         if not result.data:
             raise RuntimeError("شناسه گفتگو برنگشت.")
         st.session_state.active_chat = result.data[0]["id"]
@@ -724,7 +794,6 @@ def clear_active_chat() -> None:
 # ============================================================
 # 5. AI ENGINE + RESPONSE TOOLS
 # ============================================================
-
 def mode_instruction() -> str:
     modes = {
         "عادی": "پاسخ طبیعی و متعادل بده.",
@@ -770,6 +839,7 @@ def build_context(extra_text: str = "") -> list[dict[str, Any]]:
 
 
 
+
 def _claude_context(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
     system_parts, converted = [], []
     for item in messages:
@@ -787,6 +857,7 @@ def _claude_context(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str,
                         match = re.match(r"data:(image/[\w.+-]+);base64,(.+)", url, re.S)
                         if match:
                             blocks.append({"type": "image", "source": {
+
                                 "type": "base64", "media_type": match.group(1), "data": match.group(2)}})
                 content = blocks or [{"type": "text", "text": ""}]
             converted.append({"role": role, "content": content})
@@ -841,14 +912,25 @@ def ask_ai(prompt: str, uploaded_image: Any = None, extra_text: str = "") -> str
     if extra_text.strip() and len(extra_text) > 22000:
         extra_text = select_relevant_document_chunks(extra_text, prompt, max_chunks=5)
     messages = build_context(extra_text)
+    # handle_user_prompt stores the current user turn before calling the model;
+    # avoid sending the exact same turn twice in the API payload.
+    if messages and messages[-1].get("role") == "user" and str(messages[-1].get("content", "")).strip() == prompt.strip():
+        messages.pop()
     if st.session_state.get("model_choice") == "Claude":
         return call_claude(prompt, float(st.session_state.temperature),
                            int(st.session_state.max_tokens), messages, uploaded_image)
     if groq is None:
         raise RuntimeError("موتور هوش مصنوعی انتخاب‌شده متصل نیست؛ کلید API و تنظیم AI_PROVIDER را بررسی کن.")
+    image_client = groq
     if uploaded_image and not AI_VISION_MODEL:
-        raise RuntimeError("برای تحلیل تصویر، مدل بینایی سازگار را در تنظیمات Render فعال کن.")
-    model = AI_VISION_MODEL if uploaded_image else AI_MODEL
+        # If only the secondary provider has a vision model, route image calls directly to it.
+        secondary_vision = GROQ_VISION_MODEL if AI_PROVIDER == "1xai" else ONEXAI_VISION_MODEL
+        if _secondary_ai_client is None or not secondary_vision:
+            raise RuntimeError("برای تحلیل تصویر، ONEXAI_VISION_MODEL یا GROQ_VISION_MODEL سازگار را در تنظیمات Render فعال کن.")
+        image_client = _secondary_ai_client
+        model = secondary_vision
+    else:
+        model = AI_VISION_MODEL if uploaded_image else AI_MODEL
     if uploaded_image:
         raw_image = uploaded_image.getvalue()
         if len(raw_image) > 15 * 1024 * 1024:
@@ -870,7 +952,7 @@ def ask_ai(prompt: str, uploaded_image: Any = None, extra_text: str = "") -> str
         ]})
     else:
         messages.append({"role": "user", "content": prompt})
-    result = groq.chat.completions.create(model=model, messages=messages,
+    result = image_client.chat.completions.create(model=model, messages=messages,
         temperature=float(st.session_state.temperature), max_tokens=int(st.session_state.max_tokens))
     answer = result.choices[0].message.content
     return answer.strip() if answer else "پاسخی دریافت نشد."
@@ -883,6 +965,7 @@ def transform_answer(action: str, content: str) -> str:
         "ادامه پاسخ": "پاسخ قبلی را از همان‌جا ادامه بده و تکرار نکن.",
         "نکته‌برداری": "متن را به نکته‌های آموزشی مرتب و شماره‌گذاری‌شده تبدیل کن.",
         "خودارزیابی و اصلاح": "پاسخ را از نظر دقت، وضوح و کامل‌بودن بررسی کن؛ سپس نسخه اصلاح‌شده را ارائه بده.",
+
     }
     if groq is None:
         raise RuntimeError("موتور هوش مصنوعی انتخاب‌شده متصل نیست؛ کلید API و تنظیم AI_PROVIDER را بررسی کن.")
@@ -921,7 +1004,6 @@ def regenerate_answer() -> None:
 # ============================================================
 # 6. FILES + AUDIO
 # ============================================================
-
 def extract_pdf_text(file_obj: Any) -> str:
     """Extract text from every page of a PDF; do not silently stop at page 40."""
     raw_size = getattr(file_obj, "size", None)
@@ -932,6 +1014,7 @@ def extract_pdf_text(file_obj: Any) -> str:
     except Exception:
         pass
     reader = PdfReader(file_obj, strict=False)
+
     parts: list[str] = []
     total_pages = len(reader.pages)
     for number, page in enumerate(reader.pages, 1):
@@ -943,7 +1026,11 @@ def extract_pdf_text(file_obj: Any) -> str:
             parts.append(f"\n--- صفحه {number} از {total_pages} ---\n{content}")
     text = "\n".join(parts).strip()
     if not text:
-        raise ValueError("از PDF متن قابل استخراج پیدا نشد؛ احتمالاً فایل اسکن‌شده است و به OCR نیاز دارد.")
+        raise ValueError(
+            "از PDF متن قابل استخراج پیدا نشد؛ احتمالاً فایل اسکن‌شده است. "
+            "برای OCR باید OCR engine مانند Tesseract به‌همراه زبان فارسی روی میزبان نصب شود، "
+            "یا تحلیل بصری اختیاری Gemini را فعال کنی."
+        )
     return text
 
 
@@ -980,6 +1067,7 @@ def split_document_chunks(text: str, chunk_size: int = 9000, overlap: int = 650)
         if piece:
             chunks.append(piece)
         if end >= length:
+
             break
         start = max(start + 1, end - overlap)
     return chunks
@@ -1028,6 +1116,7 @@ def transcribe_audio(audio_file: Any, translate_to_english: bool = False) -> str
                 file=audio_tuple,
                 response_format="text",
             )
+
             value = getattr(translated, "text", None) or translated
             result_text = str(value).strip()
             if result_text:
@@ -1055,7 +1144,6 @@ def transcribe_audio(audio_file: Any, translate_to_english: bool = False) -> str
         )
         return (translated.choices[0].message.content or "").strip() or transcript
     return transcript
-
 def make_tts(text: str, language_choice: str, slow: bool = False) -> io.BytesIO:
     lang = "en" if language_choice == "English" else "fa"
     output = io.BytesIO()
@@ -1074,6 +1162,7 @@ def audio_ai_transform(action: str, transcript: str) -> str:
         "استخراج نکته‌ها": "نکته‌های مهم، تصمیم‌ها، نام‌ها، تاریخ‌ها و کارهای قابل پیگیری را فقط در صورت وجود در متن استخراج کن.",
         "تبدیل به جزوه": "محتوا را به یک جزوه آموزشی مرتب با عنوان، بخش‌بندی و نکته‌های کلیدی تبدیل کن. از متن فراتر نرو.",
     }
+
     result = groq.chat.completions.create(
         model=AI_MODEL,
         messages=[
@@ -1110,7 +1199,6 @@ def create_narration_script(topic: str, style: str, duration: str) -> str:
 # ============================================================
 # 7. IMAGE STUDIO
 # ============================================================
-
 IMAGE_STYLES = {
     "واقع‌گرایانه": "photorealistic, realistic lighting, high detail",
     "انیمه": "anime illustration, expressive composition, polished anime art",
@@ -1157,8 +1245,19 @@ def _request_generated_image(full_prompt: str, width: int, height: int) -> bytes
             )
             content_type = response.headers.get("content-type", "").lower()
             if response.status_code == 200 and content_type.startswith("image/") and len(response.content) > 10_000:
+                try:
+                    from PIL import Image
+                    with Image.open(io.BytesIO(response.content)) as generated_image:
+                        generated_image.verify()
+                except Exception as validation_error:
+                    raise RuntimeError("سرویس تصویرسازی داده‌ای با قالب تصویر معتبر برنگرداند.") from validation_error
                 return response.content
-            last_error = f"سرویس تصویرسازی پاسخ معتبر نداد (HTTP {response.status_code})."
+            if response.status_code == 402:
+                last_error = "سرویس Pollinations برای این درخواست HTTP 402 برگرداند؛ احتمالاً سهمیه/دسترسی این endpoint محدود شده است."
+            elif response.status_code == 429:
+                last_error = "سرویس تصویرسازی محدودیت نرخ درخواست اعمال کرده است (HTTP 429)."
+            else:
+                last_error = f"سرویس تصویرسازی پاسخ معتبر نداد (HTTP {response.status_code})."
         except requests.RequestException as exc:
             last_error = f"ارتباط با سرویس تصویرسازی ناموفق بود: {str(exc)[:180]}"
     raise RuntimeError(last_error + " برای جلوگیری از انتظار طولانی، درخواست خودکار تکرار نشد؛ کمی بعد دوباره امتحان کن.")
@@ -1170,6 +1269,7 @@ def _gemini_client():
         raise RuntimeError("برای فعال‌کردن تصویرسازی Gemini، متغیر GEMINI_API_KEY را در Render اضافه کن.")
     try:
         from google import genai
+
     except Exception as exc:
         raise RuntimeError("بسته google-genai نصب نیست؛ requirements.txt را به‌روزرسانی و Deploy کن.") from exc
     return genai.Client(api_key=GEMINI_API_KEY)
@@ -1236,7 +1336,6 @@ def generate_image(prompt: str, style: str, size: str, negative: str = "", provi
     )
     if negative.strip():
         full_prompt += " Avoid: " + negative.strip()[:500]
-
     wants_gemini = provider in ("Gemini", "هوش مصنوعی Gemini", "خودکار", "خودکار (Gemini در صورت فعال بودن)")
     if wants_gemini and GEMINI_API_KEY:
         return _gemini_image(full_prompt, reference_image=reference_image)
@@ -1244,7 +1343,12 @@ def generate_image(prompt: str, style: str, size: str, negative: str = "", provi
         raise RuntimeError("کلید GEMINI_API_KEY در Render تنظیم نشده است. یا حالت رایگان عمومی را انتخاب کن.")
     if reference_image is not None:
         raise RuntimeError("ویرایش تصویر با تصویر مرجع به Gemini نیاز دارد؛ کلید GEMINI_API_KEY را فعال کن.")
-    return _request_generated_image(full_prompt, width, height)
+    try:
+        return _request_generated_image(full_prompt, width, height)
+    except RuntimeError as image_error:
+        if provider in ("خودکار", "خودکار (Gemini در صورت فعال بودن)") and GEMINI_API_KEY and "HTTP 402" in str(image_error):
+            return _gemini_image(full_prompt, reference_image=None)
+        raise
 
 
 def save_image_record(prompt: str, style: str, size: str) -> None:
@@ -1264,6 +1368,148 @@ def save_image_record(prompt: str, style: str, size: str) -> None:
 # ============================================================
 # 8. BOOKMARKS + FEEDBACK + KNOWLEDGE BASE
 # ============================================================
+def save_library_asset(title: str, kind: str, raw_bytes: bytes, mime_type: str,
+                       category: str = "عمومی") -> Optional[dict[str, Any]]:
+    """Store a private user-owned asset in Supabase Storage plus its metadata row."""
+    if not db_ready():
+        raise RuntimeError("برای ذخیره دائمی فایل در کتابخانه شخصی، ابتدا وارد حساب کاربری شو.")
+    if not raw_bytes:
+        raise ValueError("فایل خالی است.")
+    if len(raw_bytes) > MAX_LIBRARY_ASSET_BYTES:
+        raise ValueError("حجم فایل برای کتابخانه شخصی بیش از ۵۰ مگابایت است.")
+    user_id = str(current_user_id())
+    suffix = (mime_type.split("/", 1)[-1].split(";", 1)[0] or "bin").lower()
+    suffix = re.sub(r"[^a-z0-9.+-]", "", suffix)[:12] or "bin"
+    safe_title = re.sub(r"[^\w\-. ]+", "_", title or "vardast_asset", flags=re.UNICODE).strip()[:70] or "vardast_asset"
+    object_path = f"{user_id}/{uuid.uuid4().hex}_{safe_title}.{suffix}"
+    storage = supabase.storage.from_(USER_LIBRARY_BUCKET)
+    storage.upload(object_path, raw_bytes, file_options={"content-type": mime_type, "upsert": "false"})
+    try:
+        result = supabase.table("user_library_items").insert({
+            "user_id": user_id,
+            "title": (title or "فایل بدون عنوان")[:180],
+            "kind": kind[:40],
+            "category": (category or "عمومی")[:80],
+            "bucket": USER_LIBRARY_BUCKET,
+            "object_path": object_path,
+            "mime_type": mime_type[:120],
+            "size_bytes": len(raw_bytes),
+        }).execute()
+        if not result.data:
+            raise RuntimeError("اطلاعات فایل در کتابخانه ثبت نشد.")
+        return result.data[0]
+    except Exception:
+        try:
+            storage.remove([object_path])
+        except Exception:
+            pass
+        raise
+
+
+def load_library_assets() -> list[dict[str, Any]]:
+    if not db_ready():
+        return []
+    result = (supabase.table("user_library_items")
+              .select("id,title,kind,category,bucket,object_path,mime_type,size_bytes,created_at")
+              .eq("user_id", current_user_id())
+              .order("created_at", desc=True).limit(200).execute())
+    return result.data or []
+
+
+def rename_library_asset(item_id: str, title: str) -> None:
+    if not db_ready():
+        raise RuntimeError("ابتدا وارد حساب کاربری شو.")
+    clean_title = re.sub(r"\s+", " ", title or "").strip()[:180]
+    if not clean_title:
+        raise ValueError("نام فایل نمی‌تواند خالی باشد.")
+    (supabase.table("user_library_items").update({
+        "title": clean_title, "updated_at": datetime.now(timezone.utc).isoformat()
+    }).eq("id", item_id).eq("user_id", current_user_id()).execute())
+
+
+def download_library_asset(item: dict[str, Any]) -> bytes:
+    if not db_ready() or str(item.get("user_id", current_user_id())) != str(current_user_id()):
+        raise RuntimeError("دسترسی به این فایل مجاز نیست.")
+    return supabase.storage.from_(item.get("bucket") or USER_LIBRARY_BUCKET).download(item["object_path"])
+
+
+def delete_library_asset(item: dict[str, Any]) -> None:
+    if not db_ready():
+        raise RuntimeError("ابتدا وارد حساب کاربری شو.")
+    (supabase.table("user_library_items").delete()
+     .eq("id", item["id"]).eq("user_id", current_user_id()).execute())
+    try:
+        supabase.storage.from_(item.get("bucket") or USER_LIBRARY_BUCKET).remove([item["object_path"]])
+    except Exception as exc:
+        # Metadata is already removed; report the orphaned object for manual cleanup.
+        raise RuntimeError(f"رکورد حذف شد اما پاک‌کردن فایل از Storage ناموفق بود: {str(exc)[:160]}") from exc
+
+
+def render_personal_library() -> None:
+    st.markdown("### 🗃️ کتابخانه شخصی")
+    st.caption("تصاویر و فایل‌های خروجی در فضای خصوصی حساب شما ذخیره می‌شوند؛ این بخش از منبع دانش جداست.")
+    if not db_ready():
+        st.info("برای استفاده از کتابخانه شخصی، ابتدا وارد حساب کاربری شو.")
+        return
+    with st.expander("➕ افزودن فایل به کتابخانه شخصی", expanded=False):
+        uploaded_asset = st.file_uploader(
+            "فایل را انتخاب کن", type=["pdf", "txt", "md", "docx", "pptx", "xlsx", "csv", "png", "jpg", "jpeg", "webp"],
+            key="personal_library_upload"
+        )
+        asset_title = st.text_input("عنوان فایل", value=(uploaded_asset.name if uploaded_asset else ""), key="personal_library_upload_title")
+        asset_category = st.selectbox("دسته‌بندی", ["عمومی", "اسناد", "تصاویر", "ارائه‌ها", "درسی", "پروژه‌ها"], key="personal_library_upload_category")
+        if uploaded_asset and st.button("ذخیره فایل", key="personal_library_upload_save", type="primary", use_container_width=True):
+            try:
+                mime = getattr(uploaded_asset, "type", None) or "application/octet-stream"
+                save_library_asset(asset_title or uploaded_asset.name, "document", uploaded_asset.getvalue(), mime, asset_category)
+                st.success("فایل در کتابخانه شخصی ذخیره شد.")
+                st.rerun()
+            except Exception as exc:
+                show_error("ذخیره فایل ناموفق بود", exc)
+    try:
+        items = load_library_assets()
+    except Exception as exc:
+        show_error("بارگذاری کتابخانه شخصی ناموفق بود", exc)
+        st.caption(f"نام Bucket موردنیاز: {USER_LIBRARY_BUCKET}")
+        return
+    if not items:
+        st.info("هنوز فایلی در کتابخانه شخصی ذخیره نشده است. از استودیوی تصویرسازی یا پاورپوینت فایل‌ها را ذخیره کن.")
+        return
+    query = st.text_input("جست‌وجو در فایل‌های شخصی", key="personal_library_query")
+    filtered = [x for x in items if not query.strip() or query.lower() in str(x.get("title", "")).lower()]
+    st.caption(f"{len(filtered)} فایل از {len(items)} فایل")
+    for item in filtered:
+        with st.expander(f"{ '🖼️' if str(item.get('mime_type','')).startswith('image/') else '📄' } {item.get('title','بدون عنوان')} · {item.get('category','عمومی')}"):
+            st.caption(f"نوع: {item.get('kind','فایل')} · حجم: {int(item.get('size_bytes') or 0) / 1024:.1f} KB · {item.get('created_at','')}")
+            new_title = st.text_input("نام فایل", value=item.get("title", ""), key=f"personal_library_name_{item['id']}")
+            a, b = st.columns(2)
+            with a:
+                if st.button("✏️ تغییر نام", key=f"personal_library_rename_{item['id']}", use_container_width=True):
+                    try:
+                        rename_library_asset(item["id"], new_title)
+                        st.success("نام فایل تغییر کرد.")
+                        st.rerun()
+                    except Exception as exc:
+                        show_error("تغییر نام ناموفق بود", exc)
+            with b:
+                if st.button("🗑️ حذف", key=f"personal_library_delete_{item['id']}", use_container_width=True):
+                    try:
+                        delete_library_asset(item)
+                        st.success("فایل از کتابخانه حذف شد.")
+                        st.rerun()
+                    except Exception as exc:
+                        show_error("حذف فایل ناموفق بود", exc)
+            if st.button("⬇️ آماده‌سازی دانلود", key=f"personal_library_download_{item['id']}", use_container_width=True):
+                try:
+                    raw = download_library_asset(item)
+                    st.download_button("دانلود فایل", raw,
+                        file_name=safe_filename(item.get("title", "vardast_file"),
+                            str(item.get("mime_type", "application/octet-stream")).split("/")[-1].split(";")[0]),
+                        mime=item.get("mime_type") or "application/octet-stream",
+                        key=f"personal_library_download_ready_{item['id']}", use_container_width=True)
+                except Exception as exc:
+                    show_error("دریافت فایل ناموفق بود", exc)
+
 
 def toggle_bookmark(message: dict[str, Any]) -> None:
     message_id = message.get("id")
@@ -1308,11 +1554,14 @@ def save_knowledge_document(title: str, content: str, category: str = "عموم�
     st.session_state.knowledge_local_docs = st.session_state.knowledge_local_docs[:100]
     if db_ready():
         try:
-            supabase.table("knowledge_documents").insert({
+            remote_result = supabase.table("knowledge_documents").insert({
                 "user_id": current_user_id(), "title": clean_title,
-                "content": clean_content[:20000],
+                "content": clean_content[:20000], "category": doc["category"],
+                "source_name": doc["source_name"],
             }).execute()
-            doc["saved_remote"] = True
+            if remote_result.data:
+                doc["remote_id"] = remote_result.data[0].get("id")
+                doc["saved_remote"] = True
         except Exception as exc:
             # Keep the local copy even if the optional database table/schema is not ready.
             doc["remote_note"] = str(exc)[:180]
@@ -1325,13 +1574,15 @@ def load_knowledge_documents() -> list[dict[str, Any]]:
     if db_ready():
         try:
             result = (supabase.table("knowledge_documents")
-                      .select("id,title,content,created_at")
+                      .select("id,title,content,category,source_name,created_at")
                       .eq("user_id", current_user_id())
                       .order("created_at", desc=True).limit(100).execute())
-            known = {str(x.get("id")) for x in docs}
+            known = {str(x.get("id")) for x in docs} | {str(x.get("remote_id")) for x in docs if x.get("remote_id")}
             for row in (result.data or []):
                 if str(row.get("id")) not in known:
-                    docs.append({**row, "category": "ذخیره‌شده در حساب", "source_name": "پایگاه دانش", "saved_remote": True})
+                    docs.append({**row, "category": row.get("category") or "عمومی",
+                                 "source_name": row.get("source_name") or "پایگاه دانش",
+                                 "saved_remote": True, "remote_id": row.get("id")})
         except Exception:
             pass
     return docs
@@ -1360,6 +1611,7 @@ def knowledge_context_for_query(query: str, limit: int = 3) -> str:
         return ""
     docs = search_knowledge(query)
     if not docs:
+
         return ""
     chunks = []
     for doc in docs[:limit]:
@@ -1406,13 +1658,24 @@ def render_knowledge_library() -> None:
         st.caption(f"{len(filtered)} منبع از {len(docs)} منبع")
         if not filtered:
             st.info("هنوز منبعی ثبت نشده یا نتیجه‌ای پیدا نشد.")
+
         for doc in filtered:
             with st.expander(f"📄 {doc.get('title','بدون عنوان')} · {doc.get('category','عمومی')}"):
                 st.caption(f"فایل: {doc.get('source_name','متن')} · {len(doc.get('content','')):,} نویسه")
                 st.text((doc.get("content") or "")[:5000])
-                if doc.get("id") and st.button("حذف از منابع این نشست", key=f"knowledge_del_{doc['id']}"):
-                    st.session_state.knowledge_local_docs = [x for x in st.session_state.get("knowledge_local_docs", []) if str(x.get("id")) != str(doc.get("id"))]
-                    st.rerun()
+                if doc.get("id") and st.button("حذف منبع", key=f"knowledge_del_{doc['id']}"):
+                    try:
+                        remote_id = doc.get("remote_id") or (doc.get("id") if doc.get("saved_remote") else None)
+                        if remote_id and db_ready():
+                            supabase.table("knowledge_documents").delete().eq("id", remote_id).eq("user_id", current_user_id()).execute()
+                        st.session_state.knowledge_local_docs = [
+                            x for x in st.session_state.get("knowledge_local_docs", [])
+                            if str(x.get("id")) != str(doc.get("id")) and str(x.get("remote_id")) != str(remote_id)
+                        ]
+                        st.success("منبع حذف شد.")
+                        st.rerun()
+                    except Exception as exc:
+                        show_error("حذف منبع ناموفق بود", exc)
     with tab_tools:
         st.checkbox("استفاده از منابع مرتبط در پاسخ‌های ور دست فعال باشد", key="knowledge_context_enabled")
         query = st.text_input("موضوع یا پرسش برای پیدا کردن منابع", key="knowledge_tool_query")
@@ -1430,7 +1693,6 @@ def render_knowledge_library() -> None:
 # ============================================================
 # 9. EXPORTS + TEXT UTILITIES
 # ============================================================
-
 def chat_as_text(messages: list[dict[str, Any]]) -> str:
     lines = []
     for item in messages:
@@ -1453,9 +1715,9 @@ def count_words(text: str) -> int:
 
 
 # ============================================================
+
 # 10. SIDEBAR
 # ============================================================
-
 def render_sidebar() -> None:
     with st.sidebar:
         st.markdown(
@@ -1472,7 +1734,6 @@ def render_sidebar() -> None:
             create_new_chat()
             st.session_state.vd_tab = "چت"
             st.rerun()
-
         st.markdown('<div class="vd-side-label">فضای کاری</div>', unsafe_allow_html=True)
         nav_items = [
             ("⌂", "خانه", "خانه"), ("◌", "گفتگو", "چت"),
@@ -1487,7 +1748,6 @@ def render_sidebar() -> None:
             ):
                 st.session_state.vd_tab = target
                 st.rerun()
-
         with st.expander("گفتگوهای اخیر", expanded=True):
             term = st.text_input("جست‌وجو", key="vd_chat_search", placeholder="عنوان گفتگو...")
             if not st.session_state.chats:
@@ -1502,6 +1762,7 @@ def render_sidebar() -> None:
                 cid = chat["id"]
                 title = (chat.get("title") or "گفتگوی تازه")[:26]
                 if st.button(
+
                     ("●  " if cid == st.session_state.active_chat else "　") + title,
                     key=f"vd_open_chat_{cid}", use_container_width=True,
                 ):
@@ -1509,7 +1770,6 @@ def render_sidebar() -> None:
                     st.session_state.vd_tab = "چت"
                     load_messages(cid)
                     st.rerun()
-
         with st.expander("تنظیمات پاسخ", expanded=False):
             choices = ["موتور اصلی", "Claude"]
             current = st.session_state.get("model_choice", "موتور اصلی")
@@ -1550,6 +1810,7 @@ def render_sidebar() -> None:
                 st.rerun()
         with right:
             if st.button("خروج", key="vd_logout", use_container_width=True):
+
                 clear_persisted_auth()
                 try:
                     supabase.auth.sign_out()
@@ -1563,7 +1824,6 @@ def render_sidebar() -> None:
 # ============================================================
 # 11. MESSAGE ACTIONS + CHAT HISTORY
 # ============================================================
-
 def render_message_actions(index: int, message: dict[str, Any]) -> None:
     content = message.get("content", "")
     cols = st.columns([1, 1, 1, 1, 1, 1], gap="small")
@@ -1588,7 +1848,6 @@ def render_message_actions(index: int, message: dict[str, Any]) -> None:
     with cols[5]:
         if st.button("⋯", key=f"more_{index}", help="عملیات بیشتر"):
             st.session_state[f"more_show_{index}"] = not st.session_state.get(f"more_show_{index}", False)
-
     if st.session_state.get(f"copy_show_{index}", False):
         st.code(content, language=None)
     if st.session_state.get(f"share_show_{index}", False):
@@ -1599,6 +1858,7 @@ def render_message_actions(index: int, message: dict[str, Any]) -> None:
         with more_left:
             if st.button("🔖 نشانک‌گذاری", key=f"bookmark_{index}", use_container_width=True):
                 toggle_bookmark(message)
+
         with more_right:
             if st.button("بستن", key=f"close_more_{index}", use_container_width=True):
                 st.session_state[f"more_show_{index}"] = False
@@ -1628,7 +1888,6 @@ def render_chat_history() -> None:
 # ============================================================
 # 12. FILE / VOICE / IMAGE PANELS
 # ============================================================
-
 def clear_uploaded_file() -> None:
     st.session_state.pop("vardast_file_upload", None)
 
@@ -1648,6 +1907,7 @@ def render_file_panel() -> tuple[Any, str]:
                 if len(image_raw) > 15 * 1024 * 1024:
                     st.warning("تصویر بیش از ۱۵ مگابایت است؛ برای پیش‌نمایش و تحلیل، نسخه کم‌حجم‌تر انتخاب کن.")
                 else:
+
                     try:
                         from PIL import Image
                         with Image.open(io.BytesIO(image_raw)) as preview:
@@ -1665,11 +1925,13 @@ def render_file_panel() -> tuple[Any, str]:
                         st.text(extra_text[:3500])
                 except Exception as exc:
                     st.warning(f"خواندن فایل ناموفق بود: {str(exc)[:300]}")
-            else:
+            elif uploaded.name.lower().endswith((".csv", ".json", ".xml", ".html", ".py", ".js", ".css", ".sql", ".log")):
                 extra_text = extract_text_file(uploaded)
                 st.success("متن فایل آماده شد.")
                 with st.expander("پیش‌نمایش متن فایل"):
                     st.text(extra_text[:3500])
+            else:
+                st.warning("قالب این فایل در پنل گفتگو پشتیبانی نمی‌شود؛ از مرکز تحلیل فایل برای PDF، DOCX، PPTX و XLSX استفاده کن.")
         if st.button("پاک‌کردن فایل انتخاب‌شده", key="clear_upload", on_click=clear_uploaded_file):
             safe_rerun()
     return uploaded, extra_text
@@ -1700,7 +1962,6 @@ def render_audio_studio() -> None:
     tab_transcribe, tab_process, tab_speak, tab_script = st.tabs([
         "🎧 گفتار به متن", "🧠 پردازش هوشمند", "🔊 متن به گفتار", "✍️ متن گویندگی"
     ])
-
     with tab_transcribe:
         st.subheader("تبدیل فایل صوتی یا صدای ضبط‌شده به متن")
         source_mode = st.radio("روش دریافت صدا", ["بارگذاری فایل صوتی", "ضبط با میکروفون"], horizontal=True, key="audio_source_mode")
@@ -1769,7 +2030,6 @@ def render_audio_studio() -> None:
                 "⬇️ دریافت خروجی پردازش", st.session_state.audio_processed,
                 file_name="vardast_audio_notes.txt", mime="text/plain", use_container_width=True
             )
-
     with tab_speak:
         st.subheader("تبدیل هر متن به فایل صوتی MP3")
         speak_text = st.text_area("متنی که باید خوانده شود", height=180, key="audio_tts_text", placeholder="متن فارسی یا انگلیسی را وارد کن...")
@@ -1790,12 +2050,12 @@ def render_audio_studio() -> None:
                 except Exception as exc:
                     show_error("ساخت صوت ناموفق بود", exc)
         if st.session_state.get("audio_tts_result"):
+
             st.audio(st.session_state.audio_tts_result, format="audio/mp3")
             st.download_button(
                 "⬇️ دانلود فایل MP3", st.session_state.audio_tts_result,
                 file_name="vardast_voice.mp3", mime="audio/mpeg", use_container_width=True
             )
-
     with tab_script:
         st.subheader("ساخت متن گویندگی با هوش مصنوعی")
         topic = st.text_area("موضوع یا محتوای موردنظر", height=110, key="audio_script_topic", placeholder="مثلاً معرفی یک موضوع درسی برای ارائه...")
@@ -1834,9 +2094,9 @@ def render_image_studio() -> None:
     st.caption("ساخت تصویر از توضیح متنی، چند سبک هنری، ویرایش تصویر مرجع در صورت فعال‌بودن Gemini و گالری قابل دانلود.")
     if GEMINI_API_KEY:
         st.success(f"موتور Gemini فعال است · مدل: {GEMINI_IMAGE_MODEL}")
+
     else:
         st.info("موتور رایگان عمومی فعال است. برای کیفیت و ویرایش تصویری مبتنی بر Gemini، کلید GEMINI_API_KEY را در Render اضافه کن؛ استفاده از Gemini ممکن است تابع سهمیه و هزینه حساب Google باشد.")
-
     with st.container(border=True):
         prompt = st.text_area("توضیح دقیق تصویر", key="image_prompt", height=130,
                               placeholder="سوژه، محیط، نور، زاویه دوربین، ترکیب‌بندی و حس تصویر را توضیح بده...")
@@ -1879,8 +2139,8 @@ def render_image_studio() -> None:
                     except Exception as exc:
                         show_error(f"ساخت تصویر شماره {number + 1} ناموفق بود", exc)
                 progress.progress(1.0, text="پردازش درخواست پایان یافت")
-
     gallery = st.session_state.get("image_gallery", [])
+
     if gallery:
         st.markdown("### 🖼️ گالری تصاویر")
         for idx, item in enumerate(gallery[:6]):
@@ -1890,6 +2150,14 @@ def render_image_studio() -> None:
                 st.download_button("⬇️ دانلود تصویر", data=item["data"],
                                    file_name=f"vardast_image_{idx + 1}.jpg", mime="image/jpeg",
                                    key=f"download_image_studio_{idx}")
+                if db_ready() and st.button("ذخیره در کتابخانه شخصی", key=f"save_image_library_{idx}", use_container_width=True):
+                    try:
+                        saved = save_library_asset(
+                            item.get("prompt", "تصویر تولیدشده")[:150], "image", item["data"], "image/jpeg", "تصاویر تولیدشده"
+                        )
+                        st.success("تصویر در کتابخانه شخصی ذخیره شد.")
+                    except Exception as exc:
+                        show_error("ذخیره تصویر ناموفق بود", exc)
     else:
         st.info("هنوز تصویری در گالری این نشست وجود ندارد.")
 
@@ -1897,7 +2165,6 @@ def render_image_studio() -> None:
 # ============================================================
 # 13. PRESENTATION STUDIO
 # ============================================================
-
 def _extract_json_object(raw: str) -> dict[str, Any]:
     cleaned = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", raw.strip(), flags=re.I)
     start, end = cleaned.find("{"), cleaned.rfind("}")
@@ -1928,6 +2195,7 @@ def expand_presentation_material(source_text: str, request: str) -> str:
 
 def create_presentation_outline(source_text: str, title: str, audience: str,
                                  slide_count: int, style: str,
+
                                  custom_instructions: str = "") -> dict[str, Any]:
     if groq is None:
         raise RuntimeError("اتصال موتور هوش مصنوعی در Render تنظیم نشده است؛ کلید API و AI_PROVIDER را بررسی کن.")
@@ -1948,35 +2216,57 @@ def create_presentation_outline(source_text: str, title: str, audience: str,
 قالب بصری: {style}
 خواسته‌های ویژه کاربر: {custom_instructions or 'ندارد'}
 متن مرجع (اولویت‌دار):\n{source_text[:26000]}"""
-    result = groq.chat.completions.create(
-        model=AI_MODEL,
-        messages=[
-            {"role": "system", "content": "تو طراح حرفه‌ای ارائه‌های آموزشی و دانشگاهی هستی. خروجی ساختاریافته، دقیق و بدون جعل تولید کن."},
-            {"role": "user", "content": instruction},
-        ],
-        temperature=0.35,
-        max_tokens=min(max(1800, slide_count * 260), 7000),
-    )
-    raw = result.choices[0].message.content or ""
-    data = _extract_json_object(raw)
-    slides = data["slides"][:slide_count]
-    if not slides:
-        raise ValueError("هیچ اسلایدی تولید نشد.")
     normalized = []
-    for slide in slides:
-        if not isinstance(slide, dict):
+    data = {}
+    last_issue = ""
+    for attempt in range(2):
+        request_instruction = instruction
+        if attempt:
+            request_instruction += (
+                f"\n\nاصلاح اجباری: پاسخ قبلی ناقص بود ({last_issue}). "
+                f"اکنون دقیقاً {slide_count} اسلاید محتوایی کامل برگردان؛ "
+                "برای هر اسلاید عنوان و دست‌کم دو bullet غیرخالی لازم است. فقط JSON معتبر."
+            )
+        result = groq.chat.completions.create(
+            model=AI_MODEL,
+            messages=[
+                {"role": "system", "content": "تو طراح حرفه‌ای ارائه‌های آموزشی و دانشگاهی هستی. خروجی ساختاریافته، دقیق و بدون جعل تولید کن."},
+                {"role": "user", "content": request_instruction},
+            ],
+            temperature=0.25 if attempt else 0.35,
+            max_tokens=min(max(1800, slide_count * 280), 7000),
+        )
+        raw = result.choices[0].message.content or ""
+        try:
+            data = _extract_json_object(raw)
+        except Exception as parse_error:
+            last_issue = f"JSON نامعتبر بود: {str(parse_error)[:120]}"
             continue
-        bullets = slide.get("bullets", [])
-        if isinstance(bullets, str):
-            bullets = [x.strip(" •-\t") for x in bullets.splitlines() if x.strip()]
-        normalized.append({
-            "title": str(slide.get("title") or "اسلاید")[:160],
-            "bullets": [str(x)[:350] for x in bullets[:6]],
-            "speaker_notes": str(slide.get("speaker_notes") or ""),
-            "image_prompt": str(slide.get("image_prompt") or ""),
-        })
+        slides = data.get("slides", [])[:slide_count]
+        candidate = []
+        for slide in slides:
+            if not isinstance(slide, dict):
+                continue
+            bullets = slide.get("bullets", [])
+            if isinstance(bullets, str):
+                bullets = [x.strip(" •-\t") for x in bullets.splitlines() if x.strip()]
+            item = {
+                "title": str(slide.get("title") or "").strip()[:160],
+                "bullets": [str(x).strip()[:350] for x in bullets if str(x).strip()][:6],
+                "speaker_notes": str(slide.get("speaker_notes") or ""),
+                "image_prompt": str(slide.get("image_prompt") or ""),
+            }
+            if item["title"] and item["bullets"]:
+                candidate.append(item)
+        if len(candidate) == int(slide_count):
+            normalized = candidate
+            break
+        last_issue = f"تعداد اسلاید معتبر {len(candidate)} از {int(slide_count)} بود"
     if not normalized:
-        raise ValueError("محتوای اسلایدها خالی است.")
+        raise RuntimeError(
+            f"پس از دو تلاش، مدل نتوانست {int(slide_count)} اسلاید کامل بسازد ({last_issue}). "
+            "برای جلوگیری از تحویل پاورپوینت ناقص، فایل ساخته نشد."
+        )
     data["slides"] = normalized
     data["title"] = str(data.get("title") or title or "ارائه ور دست")
     data["subtitle"] = str(data.get("subtitle") or "تهیه‌شده با استودیوی ارائه ور دست")
@@ -1987,6 +2277,12 @@ def create_presentation_outline(source_text: str, title: str, audience: str,
 def build_pptx(data: dict[str, Any], theme: str, author: str,
                image_bytes: Optional[dict[int, bytes]] = None) -> bytes:
     """Build an editable 16:9 deck with consistent visual hierarchy, cards, imagery and notes."""
+    content_slides = data.get("slides") or []
+    if not content_slides:
+        raise ValueError("برای ساخت ارائه، دست‌کم یک اسلاید محتوایی لازم است.")
+    for number, item in enumerate(content_slides, 1):
+        if not isinstance(item, dict) or not str(item.get("title") or "").strip() or not item.get("bullets"):
+            raise ValueError(f"اسلاید محتوایی شماره {number} عنوان یا نکته‌های اصلی ندارد؛ خروجی ناقص ساخته نمی‌شود.")
     prs = Presentation()
     prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
     prs.core_properties.title = data.get("title", "ارائه ور دست")
@@ -2001,7 +2297,6 @@ def build_pptx(data: dict[str, Any], theme: str, author: str,
     }
     bg, fg, accent, card = palettes.get(theme, palettes["سرمه‌ای رسمی"])
     white = (255, 255, 255)
-
     def fill_shape(slide, shape_type, x, y, w, h, color, line_color=None):
         shape = slide.shapes.add_shape(shape_type, Inches(x), Inches(y), Inches(w), Inches(h))
         shape.fill.solid()
@@ -2011,7 +2306,6 @@ def build_pptx(data: dict[str, Any], theme: str, author: str,
         else:
             shape.line.fill.background()
         return shape
-
     def add_text(slide, text, x, y, w, h, size, color, bold=False,
                  align=PP_ALIGN.RIGHT, font_name="Vazirmatn"):
         shape = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
@@ -2024,6 +2318,7 @@ def build_pptx(data: dict[str, Any], theme: str, author: str,
         tf.margin_bottom = Inches(.08)
         tf.vertical_anchor = MSO_ANCHOR.MIDDLE
         lines = str(text or "").split("\n")
+
         for i, line in enumerate(lines):
             para = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
             para.text = line
@@ -2037,7 +2332,6 @@ def build_pptx(data: dict[str, Any], theme: str, author: str,
             para.font.bold = bold
             para.font.color.rgb = RGBColor(*color)
         return shape
-
     # Cover slide
     slide = prs.slides.add_slide(prs.slide_layouts[6])
     set_fill = slide.background.fill
@@ -2051,7 +2345,6 @@ def build_pptx(data: dict[str, Any], theme: str, author: str,
     add_text(slide, data.get("subtitle", "ارائه‌ای ساختاریافته و قابل ویرایش"), .95, 3.55, 10.4, .75, 19, fg)
     add_text(slide, author or CREATOR, .95, 5.85, 9.5, .45, 12, accent)
     add_text(slide, datetime.now().strftime("%Y-%m-%d"), .95, 6.55, 3.0, .3, 9, fg, False, PP_ALIGN.LEFT)
-
     slides = data.get("slides", [])
     for index, item in enumerate(slides, start=1):
         slide = prs.slides.add_slide(prs.slide_layouts[6])
@@ -2073,6 +2366,7 @@ def build_pptx(data: dict[str, Any], theme: str, author: str,
                 box_x, box_y, box_w, box_h = .92, 2.0, 5.35, 4.3
             else:
                 text_x, text_y, text_w, text_h = .86, 2.0, 5.55, 4.3
+
                 box_x, box_y, box_w, box_h = 7.15, 2.0, 5.3, 4.3
             try:
                 image_stream = io.BytesIO(image_bytes[index])
@@ -2105,7 +2399,6 @@ def build_pptx(data: dict[str, Any], theme: str, author: str,
             if index % 3 == 0:
                 fill_shape(slide, MSO_SHAPE.RECTANGLE, .62, 1.78, .16, 4.75, accent)
             text_x, text_y, text_w, text_h = .95, 2.0, 11.4, 4.3
-
         # Keep each bullet as its own paragraph for clean spacing and editability.
         if not card_grid:
             box = slide.shapes.add_textbox(Inches(text_x), Inches(text_y), Inches(text_w), Inches(text_h))
@@ -2121,6 +2414,7 @@ def build_pptx(data: dict[str, Any], theme: str, author: str,
                 para.text = "•  " + str(bullet)
                 para.alignment = PP_ALIGN.RIGHT
                 try:
+
                     para._p.get_or_add_pPr().set("rtl", "1")
                 except Exception:
                     pass
@@ -2134,7 +2428,6 @@ def build_pptx(data: dict[str, Any], theme: str, author: str,
             slide.notes_slide.notes_text_frame.text = str(item.get("speaker_notes", ""))
         except Exception:
             pass
-
     if data.get("sources"):
         slide = prs.slides.add_slide(prs.slide_layouts[6])
         slide.background.fill.solid()
@@ -2146,7 +2439,22 @@ def build_pptx(data: dict[str, Any], theme: str, author: str,
                  .9, 1.95, 11.5, 4.35, 14, fg)
     out = io.BytesIO()
     prs.save(out)
-    return out.getvalue()
+    payload = out.getvalue()
+    # Re-open the generated package to catch corrupt archives and empty slides.
+    try:
+        check = Presentation(io.BytesIO(payload))
+        if len(check.slides) < 2:
+            raise RuntimeError("فایل ارائه باید دست‌کم اسلاید عنوان و یک اسلاید محتوا داشته باشد.")
+        for slide_number, check_slide in enumerate(check.slides, 1):
+            visible_text = " ".join(
+                shape.text.strip() for shape in check_slide.shapes
+                if getattr(shape, "has_text_frame", False) and shape.text.strip()
+            )
+            if not visible_text:
+                raise RuntimeError(f"اسلاید شماره {slide_number} خالی است؛ فایل تحویل داده نشد.")
+    except Exception as validation_error:
+        raise RuntimeError(f"اعتبارسنجی فایل PowerPoint ناموفق بود: {validation_error}") from validation_error
+    return payload
 
 
 def build_speaker_notes(data: dict[str, Any]) -> str:
@@ -2165,11 +2473,11 @@ def build_speaker_notes(data: dict[str, Any]) -> str:
 # ============================================================
 # 13-A. PERSIAN PDF FONT AUTO-DOWNLOAD
 # ============================================================
-
 DEJAVU_ZIP_URL = (
     "https://downloads.sourceforge.net/project/dejavu/dejavu/2.37/"
     "dejavu-sans-ttf-2.37.zip"
 )
+
 DEJAVU_ZIP_SHA256 = (
     "5c6e497a2f36552cb5ffb112c413a6af39c0f3c47653662b90b4fa6499822fd7"
 )
@@ -2191,13 +2499,11 @@ def get_persian_font_path() -> str:
     for candidate in local_candidates:
         if os.path.isfile(candidate):
             return candidate
-
     cache_dir = os.path.join(tempfile.gettempdir(), "vardast_fonts")
     os.makedirs(cache_dir, exist_ok=True)
     font_path = os.path.join(cache_dir, "DejaVuSans.ttf")
     if os.path.isfile(font_path) and os.path.getsize(font_path) > 100_000:
         return font_path
-
     try:
         response = HTTP.get(
             DEJAVU_ZIP_URL,
@@ -2206,13 +2512,11 @@ def get_persian_font_path() -> str:
         )
         response.raise_for_status()
         archive_bytes = response.content
-
         actual_hash = hashlib.sha256(archive_bytes).hexdigest()
         if actual_hash.lower() != DEJAVU_ZIP_SHA256.lower():
             raise RuntimeError(
                 "اعتبارسنجی فایل فونت ناموفق بود؛ برای امنیت، فایل ثبت نشد."
             )
-
         with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
             matches = [
                 name for name in archive.namelist()
@@ -2220,18 +2524,16 @@ def get_persian_font_path() -> str:
                 or name.replace("\\", "/") == "DejaVuSans.ttf"
             ]
             if not matches:
+
                 raise RuntimeError("فایل DejaVuSans.ttf داخل بسته پیدا نشد.")
             font_bytes = archive.read(matches[0])
-
         if len(font_bytes) < 100_000:
             raise RuntimeError("فایل فونت دانلودشده ناقص است.")
-
         temp_path = font_path + ".tmp"
         with open(temp_path, "wb") as font_file:
             font_file.write(font_bytes)
         os.replace(temp_path, font_path)
         return font_path
-
     except Exception as exc:
         raise RuntimeError(
             "فونت فارسی روی سرور پیدا نشد و دریافت خودکار آن هم انجام نشد. "
@@ -2249,7 +2551,6 @@ def build_pdf(data: dict[str, Any], author: str) -> bytes:
     from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, PageBreak
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.ttfonts import TTFont
-
     try:
         import arabic_reshaper
         from bidi.algorithm import get_display
@@ -2257,21 +2558,19 @@ def build_pdf(data: dict[str, Any], author: str) -> bytes:
         raise RuntimeError(
             "برای PDF فارسی، بسته‌های arabic-reshaper و python-bidi باید نصب باشند."
         ) from exc
-
     font_path = get_persian_font_path()
     if "VardastPersian" not in pdfmetrics.getRegisteredFontNames():
         pdfmetrics.registerFont(TTFont("VardastPersian", font_path))
-
     def rtl(value):
         safe_text = (
-            str(value).replace("&", "&amp;")
-            .replace("<", "&lt;").replace(">", "&gt;")
+            str(value).replace("&", "&")
+            .replace("<", "<").replace(">", ">")
         )
         return get_display(arabic_reshaper.reshape(safe_text))
-
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
         buffer, pagesize=A4,
+
         rightMargin=42, leftMargin=42, topMargin=46, bottomMargin=46
     )
     title_style = ParagraphStyle(
@@ -2287,7 +2586,6 @@ def build_pdf(data: dict[str, Any], author: str) -> bytes:
         "VBody", fontName="VardastPersian", fontSize=11, leading=21,
         alignment=TA_RIGHT, spaceAfter=8
     )
-
     story = [
         Paragraph(rtl(data.get("title", "ارائه ور دست")), title_style),
         Paragraph(rtl(data.get("subtitle", "")), body_style),
@@ -2302,15 +2600,14 @@ def build_pdf(data: dict[str, Any], author: str) -> bytes:
         if notes:
             story.append(Paragraph(rtl("یادداشت ارائه‌دهنده: " + notes), body_style))
         story.append(Spacer(1, 10))
-
     if data.get("sources"):
         story.append(PageBreak())
         story.append(Paragraph(rtl("منابع"), head_style))
         for source_item in data["sources"]:
             story.append(Paragraph(rtl("• " + str(source_item)), body_style))
-
     doc.build(story)
     return buffer.getvalue()
+
 
 
 
@@ -2321,6 +2618,7 @@ def build_full_document_brief(source_text: str, progress_callback=None) -> str:
     chunks = split_document_chunks(source_text, chunk_size=9500, overlap=500)
     if not chunks:
         raise ValueError("متن قابل استفاده‌ای برای ساخت ارائه وجود ندارد.")
+
     reports = []
     total = len(chunks)
     for index, chunk in enumerate(chunks, 1):
@@ -2347,12 +2645,10 @@ def build_full_document_brief(source_text: str, progress_callback=None) -> str:
             reduced.append((result.choices[0].message.content or "").strip())
         reports = [x for x in reduced if x]
     return "\n\n".join(reports)
-
 def render_presentation_studio() -> None:
     st.markdown("## 📽️ استودیوی حرفه‌ای ارائه ور دست")
     st.caption("از فایل یا متن خام تا ارائه ۱۶:۹ قابل ویرایش، تصاویر اسلاید، یادداشت سخنران و خروجی PowerPoint/PDF.")
     st.markdown("**گردش‌کار:** منبع را وارد کن ← تمام بخش‌های منبع تحلیل می‌شود ← ساختار اسلایدها را ویرایش کن ← تصاویر را اضافه کن ← خروجی بگیر.")
-
     source_tab, design_tab = st.tabs(["📚 منبع و محتوا", "🎨 طراحی و تنظیمات"])
     source = ""
     with source_tab:
@@ -2368,6 +2664,7 @@ def render_presentation_studio() -> None:
                     pdf_gemini_consent = st.checkbox(
                         "اگر PDF اسکن‌شده بود، اجازه می‌دهم فایل برای استخراج محتوای دیداری به Gemini ارسال شود.",
                         key="presentation_pdf_gemini_consent",
+
                     )
                 if st.session_state.get("presentation_source_fingerprint") != fingerprint:
                     try:
@@ -2406,7 +2703,6 @@ def render_presentation_studio() -> None:
                     show_error("تولید مطلب تکمیلی ناموفق بود", exc)
         extra_knowledge = st.text_area("مطلب تکمیلی (کاملاً جدا از منبع اصلی و قابل ویرایش)",
                                        key="presentation_extra_knowledge", height=110)
-
     with design_tab:
         c1, c2 = st.columns(2)
         with c1:
@@ -2414,6 +2710,7 @@ def render_presentation_studio() -> None:
             audience = st.selectbox("مخاطب", ["دانش‌آموزان", "دانشجویان", "جلسه کاری", "عموم مخاطبان"], key="presentation_audience_full")
             author = st.text_input("نام ارائه‌دهنده", key="presentation_author_full")
         with c2:
+
             slide_count = st.slider("تعداد اسلایدهای محتوایی", 4, 18, 9, key="presentation_slide_count_full")
             theme = st.selectbox("قالب بصری", ["سرمه‌ای رسمی", "سبز آموزشی", "بنفش مدرن", "روشن مینیمال"], key="presentation_theme_full")
             image_style = st.selectbox("سبک تصاویر", ["واقع‌گرایانه", "سه‌بعدی", "تصویرسازی", "مینیمال", "آبرنگ", "سینمایی"], key="presentation_image_style_full")
@@ -2421,7 +2718,6 @@ def render_presentation_studio() -> None:
                                             placeholder="مثلاً متن کم، تصویر زیاد، مثال‌های کاربردی و مناسب ارائه ۱۰ دقیقه‌ای...")
         add_images = st.checkbox("امکان افزودن تصویر به اسلایدها", value=True, key="presentation_generate_images_full")
         st.caption("برای تولید تصویرهای باکیفیت‌تر می‌توانی Gemini را در تنظیمات Render فعال کنی؛ موتور رایگان عمومی نیز در دسترس است.")
-
     if st.button("🚀 ساخت ارائه کامل", key="build_presentation_full", type="primary", use_container_width=True):
         source_for_presentation = source.strip()
         if extra_knowledge.strip():
@@ -2446,12 +2742,10 @@ def render_presentation_studio() -> None:
                 st.success(f"ارائه شامل {len(data['slides'])} اسلاید ساخته شد.")
             except Exception as exc:
                 show_error("ساخت ارائه ناموفق بود", exc)
-
     data = st.session_state.get("presentation_data")
     if not data:
         st.info("بعد از ساخت ارائه، ویرایش اسلایدها و خروجی‌ها در همین صفحه نمایش داده می‌شوند.")
         return
-
     revision = st.session_state.get("presentation_revision", 1)
     st.divider()
     st.markdown(f"### 🧩 ویرایش ارائه: {data.get('title', 'ارائه ور دست')}")
@@ -2460,6 +2754,7 @@ def render_presentation_studio() -> None:
     slide_labels = [f"اسلاید {i}: {slide.get('title', '')}" for i, slide in enumerate(data.get("slides", []), 1)]
     chosen = st.selectbox("کدام اسلاید را ویرایش می‌کنی؟", range(len(slide_labels)),
                           format_func=lambda i: slide_labels[i], key=f"pres_selected_slide_{revision}")
+
     current = data["slides"][chosen]
     with st.container(border=True):
         slide_title = st.text_input("عنوان اسلاید", value=current.get("title", ""), key=f"pres_edit_title_{revision}_{chosen}")
@@ -2482,11 +2777,9 @@ def render_presentation_studio() -> None:
             st.session_state.presentation_data = data
             st.success("تغییرات ذخیره شد.")
             st.rerun()
-
     data["title"] = new_title
     data["subtitle"] = new_subtitle
     st.session_state.presentation_data = data
-
     if add_images:
         st.markdown("### 🖼️ تصاویر اسلایدها")
         image_options = [f"اسلاید {i}: {slide.get('title', '')}" for i, slide in enumerate(data["slides"], 1)]
@@ -2509,6 +2802,7 @@ def render_presentation_studio() -> None:
                             image_data = generate_image(prompt, image_style if 'image_style' in locals() else "واقع‌گرایانه",
                                                         "افقی", provider=image_provider,
                                                         variation=f"presentation slide {number}; distinct visual composition")
+
                             st.session_state.presentation_images[number] = image_data
                         except Exception as exc:
                             st.warning(f"تصویر اسلاید {number} ساخته نشد: {str(exc)[:240]}")
@@ -2520,7 +2814,6 @@ def render_presentation_studio() -> None:
                     if st.button("حذف تصویر این اسلاید", key=f"pres_remove_image_{revision}_{number}"):
                         st.session_state.presentation_images.pop(number, None)
                         st.rerun()
-
     st.markdown("### 📦 خروجی نهایی")
     col1, col2, col3 = st.columns(3)
     with col1:
@@ -2532,6 +2825,13 @@ def render_presentation_studio() -> None:
                                safe_filename(data.get("title", "vardast_presentation"), "pptx"),
                                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
                                use_container_width=True, key=f"pres_download_pptx_{revision}")
+            if db_ready() and st.button("ذخیره ارائه در کتابخانه شخصی", key=f"pres_save_library_{revision}", use_container_width=True):
+                try:
+                    save_library_asset(data.get("title", "ارائه ور دست"), "presentation", pptx_data,
+                        "application/vnd.openxmlformats-officedocument.presentationml.presentation", "ارائه‌ها")
+                    st.success("ارائه در کتابخانه شخصی ذخیره شد.")
+                except Exception as exc:
+                    show_error("ذخیره ارائه ناموفق بود", exc)
         except Exception as exc:
             show_error("ساخت PowerPoint ناموفق بود", exc)
     with col2:
@@ -2550,13 +2850,13 @@ def render_presentation_studio() -> None:
 # ============================================================
 # 14. FILE ANALYSIS CENTER
 # ============================================================
-
 def render_file_analysis_center() -> None:
     st.markdown("## 📁 مرکز دریافت و تحلیل فایل ور دست")
     st.caption("بارگذاری سند، استخراج متن، مرور همه بخش‌ها، پرسش از کل فایل و در صورت تمایل تحلیل بصری PDF با Gemini.")
     uploaded = st.file_uploader(
         "فایل یا تصویر را انتخاب کن",
         type=["pdf", "txt", "md", "csv", "docx", "pptx", "xlsx", "png", "jpg", "jpeg", "webp"],
+
         key="file_center_upload",
         help="PDF تا ۳۰MB، اسناد آفیس تا ۲۵MB، متن تا ۲۰MB و تصویر تا ۱۵MB.",
     )
@@ -2650,6 +2950,7 @@ def render_file_analysis_center() -> None:
                             show_error("تحلیل بصری PDF ناموفق بود", exc)
                     if st.session_state.get("file_center_gemini_result"):
                         st.markdown(st.session_state.file_center_gemini_result)
+
                         st.download_button("دانلود گزارش Gemini", st.session_state.file_center_gemini_result,
                                            file_name="vardast_gemini_pdf_review.txt", mime="text/plain",
                                            key="file_center_gemini_download")
@@ -2700,7 +3001,6 @@ def render_file_analysis_center() -> None:
 # ============================================================
 # 14. EXPORT PANEL + STATS + BRANCHING
 # ============================================================
-
 def render_export_panel() -> None:
     if not st.session_state.messages:
         return
@@ -2744,6 +3044,7 @@ def create_branch() -> None:
             "branch_conversation_id": new_id,
         }).execute())
         st.session_state.active_chat = new_id
+
         st.session_state.messages = []
         st.session_state.chat_loaded = True
         load_chats()
@@ -2756,21 +3057,28 @@ def create_branch() -> None:
 # ============================================================
 # 15. SEND MESSAGE
 # ============================================================
-
 def handle_user_prompt(prompt: str, uploaded: Any = None, extra_text: str = "") -> None:
     clean = prompt.strip()
     if not clean:
         return
+    if len(clean) > 24000:
+        st.warning("پیام بسیار طولانی است؛ لطفاً آن را به چند پیام تقسیم کن.")
+        return
+    submission_key = hashlib.sha256((str(st.session_state.get("active_chat")) + "|" + clean + "|" + str(len(extra_text))).encode("utf-8")).hexdigest()
+    previous_key = st.session_state.get("_vd_last_submission_key")
+    previous_at = float(st.session_state.get("_vd_last_submission_at", 0) or 0)
+    if submission_key == previous_key and time.time() - previous_at < 2.5:
+        st.info("این پیام همین الان ارسال شده است؛ برای جلوگیری از درخواست تکراری، ارسال دوباره نادیده گرفته شد.")
+        return
+    st.session_state._vd_last_submission_key = submission_key
+    st.session_state._vd_last_submission_at = time.time()
     image_for_ai = uploaded if uploaded is not None and getattr(uploaded, "type", "").startswith("image/") else None
-
     user_item = {"role": "user", "content": clean}
     user_id = save_message("user", clean)
     user_item["id"] = user_id
     st.session_state.messages.append(user_item)
-
     if len(st.session_state.messages) == 1 and st.session_state.active_chat:
         update_chat_title(st.session_state.active_chat, clean[:55])
-
     with st.chat_message("user"):
         st.markdown(clean)
     with st.chat_message("assistant"):
@@ -2793,6 +3101,7 @@ def handle_user_prompt(prompt: str, uploaded: Any = None, extra_text: str = "") 
             .vd-thinking-dots{display:inline-flex;gap:4px}
             .vd-thinking-dots i{width:5px;height:5px;border-radius:50%;background:#83aef5;animation:vd-dot .9s infinite ease-in-out}
             .vd-thinking-dots i:nth-child(2){animation-delay:.15s}.vd-thinking-dots i:nth-child(3){animation-delay:.3s}
+
             @keyframes vd-eye{from{transform:translateY(2px);opacity:.55}to{transform:translateY(-2px);opacity:1}}
             @keyframes vd-mouth{from{transform:scaleX(.65)}to{transform:scaleX(1.25)}}
             @keyframes vd-dot{0%,80%,100%{transform:translateY(0);opacity:.35}40%{transform:translateY(-5px);opacity:1}}
@@ -2813,6 +3122,8 @@ def handle_user_prompt(prompt: str, uploaded: Any = None, extra_text: str = "") 
                 st.error("مدل انتخاب‌شده در سرویس هوش مصنوعی در دسترس نیست؛ نام مدل و تنظیمات موتور انتخاب‌شده را بررسی کن.")
             else:
                 show_error("پاسخ‌گویی ور دست ناموفق بود", exc)
+
+
 
 
 
@@ -2840,6 +3151,7 @@ def academy_load_persistent_data() -> None:
         rows = response.data or []
         if rows and isinstance(rows[0].get("data"), dict):
             payload = rows[0]["data"]
+
             st.session_state.academy_progress = payload.get("progress", []) if isinstance(payload.get("progress", []), list) else []
             st.session_state.tutor_messages = payload.get("tutor_messages", []) if isinstance(payload.get("tutor_messages", []), list) else []
             st.session_state.academy_flashcards = payload.get("flashcards", []) if isinstance(payload.get("flashcards", []), list) else []
@@ -2890,13 +3202,11 @@ def tutor_get_reply(task: str, user_text: str = "", source_text: str = "") -> st
     """Generate a tutoring response without mixing it into the general chat."""
     if groq is None and st.session_state.get("model_choice") != "Claude":
         raise RuntimeError("اتصال موتور هوش مصنوعی در Render تنظیم نشده است؛ کلید API و AI_PROVIDER را بررسی کن.")
-
     grade = st.session_state.get("tutor_grade", "یازدهم")
     field = st.session_state.get("tutor_field", "انسانی")
     subject = st.session_state.get("tutor_subject", "جامعه‌شناسی")
     level = st.session_state.get("tutor_level", "معمولی")
     history = st.session_state.get("tutor_messages", [])[-12:]
-
     system = f"""تو معلم خصوصی هوشمند آکادمی ور دست هستی.
 مشخصات دانش‌آموز: پایه/مقطع {grade}، رشته {field}، درس {subject}، سطح {level}.
 به فارسی روان و متناسب با سن و سطح دانش‌آموز آموزش بده.
@@ -2930,6 +3240,7 @@ def tutor_get_reply(task: str, user_text: str = "", source_text: str = "") -> st
     messages.extend(history)
     if task == "lesson":
         prompt = f"یک جلسه آموزش کامل و مرحله‌به‌مرحله برای درس {subject} در مقطع {grade} و رشته {field} آماده کن. از مفاهیم پایه شروع کن و مثال مناسب بزن."
+
     elif task == "practice":
         prompt = f"برای درس {subject} در مقطع {grade}، سه تمرین از سطح {level} طراحی کن. فعلاً پاسخ‌ها را نمایش نده و از دانش‌آموز بخواه یکی‌یکی پاسخ دهد."
     elif task == "quiz":
@@ -2978,7 +3289,6 @@ def tutor_run(task: str, user_text: str = "") -> None:
 def render_tutor_workspace() -> None:
     st.markdown("## 👨‍🏫 معلم خصوصی هوشمند")
     st.caption("یک درس انتخاب کن، منبع درسی بده و آموزش را شروع کن.")
-
     with st.container(border=True):
         c1, c2 = st.columns(2)
         with c1:
@@ -2987,7 +3297,6 @@ def render_tutor_workspace() -> None:
         with c2:
             st.text_input("نام درس", key="tutor_subject")
             st.selectbox("سطح آموزش", ["آسان", "معمولی", "پیشرفته"], key="tutor_level")
-
         uploaded = st.file_uploader(
             "جزوه، کتاب یا فایل آموزشی",
             type=["pdf", "txt", "md", "csv", "docx", "pptx", "xlsx"],
@@ -3024,6 +3333,7 @@ def render_tutor_workspace() -> None:
                                 st.session_state.tutor_source_text,
                                 progress_callback=lambda value, label: progress.progress(value, text=label),
                             )
+
                         st.session_state.tutor_source_review = review
                         st.success("بررسی کامل فایل انجام شد.")
                     except Exception as exc:
@@ -3044,7 +3354,6 @@ def render_tutor_workspace() -> None:
                     st.rerun()
             except Exception as exc:
                 show_error("خواندن فایل ممکن نشد", exc)
-
         a, b, c = st.columns(3)
         with a:
             if st.button("📘 شروع آموزش", use_container_width=True, type="primary"):
@@ -3055,7 +3364,6 @@ def render_tutor_workspace() -> None:
         with c:
             if st.button("📝 آزمون ۵ سؤالی", use_container_width=True):
                 tutor_run("quiz")
-
     st.divider()
     st.markdown("### گفت‌وگو با معلم")
     if not st.session_state.tutor_messages:
@@ -3063,7 +3371,6 @@ def render_tutor_workspace() -> None:
     for item in st.session_state.tutor_messages:
         with st.chat_message("assistant" if item["role"] == "assistant" else "user"):
             st.markdown(item["content"])
-
     # فرم معمولی به‌جای st.chat_input؛ در موبایل و داخل تب‌ها قابل‌اعتمادتر است.
     with st.form("tutor_chat_form", clear_on_submit=True):
         prompt = st.text_input("پیام به معلم خصوصی", placeholder="سؤالت را اینجا بنویس...")
@@ -3072,9 +3379,9 @@ def render_tutor_workspace() -> None:
         if prompt.strip():
             tutor_run("chat", prompt.strip())
             st.rerun()
+
         else:
             st.warning("اول سؤال یا پیام خودت را بنویس.")
-
     d1, d2 = st.columns(2)
     with d1:
         if st.button("🧹 پاک‌کردن گفت‌وگوی آموزشی", use_container_width=True):
@@ -3118,6 +3425,7 @@ def academy_source_context() -> str:
 def academy_generate_flashcards() -> None:
     subject = st.session_state.get("tutor_subject", "درس انتخابی")
     grade = st.session_state.get("tutor_grade", "یازدهم")
+
     count = int(st.session_state.get("flashcard_count", 8))
     source = academy_source_context()
     basis = "متن زیر را مبنا قرار بده:\n" + source if source else f"برای درس {subject} پایه {grade} کارت بساز."
@@ -3164,6 +3472,7 @@ def render_flashcards() -> None:
     with b:
         if st.button("👁️ نمایش پاسخ" if not st.session_state.get("flashcard_revealed") else "🙈 نمایش پرسش", use_container_width=True):
             st.session_state.flashcard_revealed = not st.session_state.get("flashcard_revealed", False)
+
             st.rerun()
     with c:
         if st.button("بعدی ➡️", use_container_width=True, disabled=idx >= len(cards)-1):
@@ -3208,6 +3517,7 @@ def render_academy_quiz() -> None:
     with c2:
         st.selectbox("سطح دشواری", ["آسان", "معمولی", "پیشرفته"], key="academy_quiz_level")
     if st.button("🎯 ساخت آزمون جدید", type="primary", use_container_width=True):
+
         try:
             with st.spinner("در حال طراحی آزمون..."):
                 academy_generate_quiz()
@@ -3252,6 +3562,7 @@ def render_academy_quiz() -> None:
         if st.button("🔄 آزمون تازه", use_container_width=True):
             st.session_state.academy_quiz = []
             st.session_state.academy_quiz_result = None
+
             st.session_state.academy_quiz_answers = {}
             st.rerun()
 
@@ -3297,11 +3608,10 @@ def render_academy_page() -> None:
     for key, value in defaults.items():
         if key not in st.session_state:
             st.session_state[key] = value.copy() if isinstance(value, (list, dict)) else value
-
     academy_load_persistent_data()
     if st.session_state.get("academy_persist_error"):
-        st.caption("ذخیره‌سازی ابری آکادمی هنوز آماده نیست؛ اطلاعات این نشست همچنان در دسترس است.")
 
+        st.caption("ذخیره‌سازی ابری آکادمی هنوز آماده نیست؛ اطلاعات این نشست همچنان در دسترس است.")
     tab1, tab2, tab3, tab4 = st.tabs(["👨‍🏫 معلم خصوصی", "🧠 فلش‌کارت", "📝 آزمون‌ساز", "📊 کارنامه"])
     with tab1:
         render_tutor_workspace()
@@ -3311,9 +3621,10 @@ def render_academy_page() -> None:
         render_academy_quiz()
     with tab4:
         render_academy_report()
-
     st.markdown("---")
     st.markdown(f"<div class='small-muted' style='text-align:center'>⚡ {APP_NAME} · ساخته‌شده توسط {CREATOR}</div>", unsafe_allow_html=True)
+
+
 
 
 
@@ -3321,7 +3632,6 @@ def render_academy_page() -> None:
 # ============================================================
 # 17. ADVANCED TOOLBOX — 9 FEATURE ROADMAP
 # ============================================================
-
 def advanced_ai(prompt: str, temperature: float = 0.25, max_tokens: int = 2600) -> str:
     """Shared model call for studios; honors the selected model."""
     system = SYSTEM_PROMPT + "\nخروجی را دقیق، کاربردی و قابل استفاده ارائه کن. اگر چیزی قطعی نیست، مشخص کن."
@@ -3348,6 +3658,7 @@ def extract_office_text(uploaded: Any) -> str:
             xml_data = zf.read("word/document.xml")
             extra_xml_data = [
                 (extra_xml, zf.read(extra_xml)) for extra_xml in sorted(zf.namelist())
+
                 if re.fullmatch(r"word/(header|footer)\d+\.xml", extra_xml)
                 or extra_xml in {"word/footnotes.xml", "word/endnotes.xml"}
             ]
@@ -3396,6 +3707,7 @@ def extract_office_text(uploaded: Any) -> str:
                 if getattr(shape, "has_table", False):
                     for row in shape.table.rows:
                         output.append(" | ".join(cell.text.strip() for cell in row.cells))
+
             try:
                 if slide.has_notes_slide:
                     note_text = slide.notes_slide.notes_text_frame.text.strip()
@@ -3442,7 +3754,9 @@ def extract_office_text(uploaded: Any) -> str:
 
 
 
+
 def extract_any_document_text(uploaded: Any) -> str:
+
     """Single document-ingestion path shared by academy and presentation tools."""
     name = (getattr(uploaded, "name", "") or "").lower()
     if name.endswith(".pdf"):
@@ -3489,6 +3803,7 @@ def _cached_academy_chunk_review(chunk: str, model_name: str) -> str:
     )
     value = (result.choices[0].message.content or "").strip()
     if not value:
+
         raise RuntimeError("برای یکی از بخش‌های فایل، گزارش خالی دریافت شد.")
     return value
 
@@ -3536,6 +3851,7 @@ def academy_full_document_review(source_text: str, progress_callback=None) -> st
             batch = "\n\n".join(reports[start:start + 6])
             merged = groq.chat.completions.create(
                 model=AI_MODEL,
+
                 messages=[
                     {"role": "system", "content": "این گزارش‌های بخش‌های مختلف یک فایل را فشرده و ادغام کن. تمام موضوعات متمایز، اعداد، اصطلاحات و نکته‌های مهم را حفظ کن. چیزی از بیرون اضافه نکن."},
                     {"role": "user", "content": batch[:26000]},
@@ -3558,7 +3874,6 @@ def academy_full_document_review(source_text: str, progress_callback=None) -> st
         max_tokens=3000,
     )
     return (final.choices[0].message.content or "").strip()
-
 def analyze_image_with_gemini(image_bytes: bytes, mime_type: str, question: str = "") -> str:
     """Analyze an uploaded image with Gemini multimodal understanding."""
     if not GEMINI_API_KEY:
@@ -3580,6 +3895,7 @@ def analyze_image_with_gemini(image_bytes: bytes, mime_type: str, question: str 
 
 
 def analyze_pdf_with_gemini(pdf_bytes: bytes, filename: str, question: str = "") -> str:
+
     """Optional multimodal PDF review. Call only after explicit user opt-in in the UI."""
     if not GEMINI_API_KEY:
         raise RuntimeError("برای تحلیل بصری PDF، ابتدا GEMINI_API_KEY را در Render تنظیم کن.")
@@ -3628,6 +3944,7 @@ def answer_document_question(source_text: str, question: str) -> str:
         raise RuntimeError("اتصال موتور هوش مصنوعی در Render تنظیم نشده است؛ کلید API و AI_PROVIDER را بررسی کن.")
     if not source_text.strip() or not question.strip():
         raise ValueError("متن سند و سؤال را وارد کن.")
+
     context = select_relevant_document_chunks(source_text, question, max_chunks=5, chunk_size=6500)
     result = groq.chat.completions.create(
         model=AI_MODEL,
@@ -3675,12 +3992,12 @@ def render_advanced_toolbox() -> None:
         """<div class="hero"><h1>🧰 مرکز ابزارهای هوشمند ور دست</h1>
         <p>۸ ابزار پیشرفته در یک فضای یکپارچه؛ هر ابزار مستقل و قابل استفاده است.</p></div>""",
         unsafe_allow_html=True,
+
     )
     tabs = st.tabs([
         "💻 برنامه‌نویس", "🧪 ارزیابی پاسخ", "🌐 تحقیق وب", "🧠 شورای AI",
         "🖥️ سایت‌ساز", "📂 تحلیل فایل", "🔬 آزمایشگاه", "⚙️ اتوماسیون"
     ])
-
     # 1) Programming assistant
     with tabs[0]:
         st.subheader("💻 دستیار هوشمند برنامه‌نویسی")
@@ -3702,7 +4019,6 @@ def render_advanced_toolbox() -> None:
         if st.session_state.get("adv_code_result"):
             st.markdown(st.session_state.adv_code_result)
             st.download_button("⬇️ دریافت خروجی برنامه‌نویسی", st.session_state.adv_code_result, "vardast_code_assistant.md", mime="text/markdown", key="adv_code_download", use_container_width=True)
-
     # 2) Answer evaluator
     with tabs[1]:
         st.subheader("🧪 ارزیابی و اصلاح هوشمند پاسخ")
@@ -3714,7 +4030,8 @@ def render_advanced_toolbox() -> None:
                 st.warning("ابتدا پاسخ را وارد کن.")
             else:
                 try:
-                    prompt = f"پاسخ زیر را با معیارهای {', '.join(criteria)} ارزیابی کن. اگر مرجع داده شده، آن را مبنا قرار بده. امتیاز از 100 فقط تخمینی است و قطعیت علمی را ادعا نکن. خطاها، نکات مثبت، موارد نامطمئن و نسخه اصلاح‌شده را جدا کن.\nمرجع/سؤال:\n{eval_context}\nپاسخ:\n{answer_text}"
+                    prompt = f"پاسخ زیر را با معیارهای {', '.join(criteria)} ارزیابی کن. اگر مرجع داده شده، آن را مبنا قرار بده. امتیاز از 100 فقط تخمینی است و قطعیت علمی را ادعا نکن. خطاها، نکات مثبت، موارد نامطمئن و نسخه اصلاح‌شده را جدا کن.\nمرجع/سؤال:\n{eval_context}\
+nپاسخ:\n{answer_text}"
                     with st.spinner("در حال ارزیابی..."):
                         st.session_state.adv_eval_result = advanced_ai(prompt, 0.15, 2600)
                 except Exception as exc:
@@ -3722,7 +4039,6 @@ def render_advanced_toolbox() -> None:
         if st.session_state.get("adv_eval_result"):
             st.markdown(st.session_state.adv_eval_result)
             st.download_button("⬇️ دریافت گزارش ارزیابی", st.session_state.adv_eval_result, "vardast_answer_review.md", mime="text/markdown", key="adv_eval_download")
-
     # 3) Web research
     with tabs[2]:
         st.subheader("🌐 حالت تحقیق اینترنتی")
@@ -3755,9 +4071,9 @@ def render_advanced_toolbox() -> None:
             st.markdown("#### گزارش تحقیق")
             st.markdown(st.session_state.adv_research_report)
             st.download_button("⬇️ دریافت گزارش تحقیق", st.session_state.adv_research_report, "vardast_research_report.md", mime="text/markdown", key="adv_research_download")
-
     # 4) AI council: multiple viewpoints from the configured model
     with tabs[3]:
+
         st.subheader("🧠 شورای هوش مصنوعی")
         st.caption("سه تحلیل مستقل با نقش‌های متفاوت از مدل تنظیم‌شده فعلی، سپس یک جمع‌بندی نهایی؛ این بخش به‌معنای اتصال به سه ارائه‌دهنده مستقل نیست.")
         council_question = st.text_area("موضوع یا تصمیم مورد بررسی", height=120, key="adv_council_question")
@@ -3790,7 +4106,6 @@ def render_advanced_toolbox() -> None:
             st.markdown("### جمع‌بندی شورا")
             st.markdown(st.session_state.adv_council_final)
             st.download_button("⬇️ دریافت صورت‌جلسه", st.session_state.adv_council_final, "vardast_ai_council.md", mime="text/markdown", key="adv_council_download")
-
     # 5) Website builder
     with tabs[4]:
         st.subheader("🖥️ سایت‌ساز هوشمند")
@@ -3802,6 +4117,7 @@ def render_advanced_toolbox() -> None:
             if not site_purpose.strip():
                 st.warning("کارکرد سایت را توضیح بده.")
             else:
+
                 prompt = f"یک فایل کامل و مستقل HTML5 بساز که CSS و JavaScript لازم داخل خودش باشد. سایت فارسی و راست‌چین، واکنش‌گرا و قابل اجرا با بازکردن فایل باشد. نام: {site_name}. هدف: {site_purpose}. سبک: {site_style}. بخش‌ها: {site_sections}. از سرویس خارجی یا کلید API استفاده نکن. فرم‌ها را فقط نمایشی معرفی کن و ادعای ارسال واقعی داده نداشته باش. فقط کد HTML را در یک بلوک html بده."
                 try:
                     with st.spinner("در حال طراحی و تولید سایت..."):
@@ -3815,7 +4131,6 @@ def render_advanced_toolbox() -> None:
             st.code(st.session_state.adv_site_html[:14000], language="html")
             st.download_button("⬇️ دریافت فایل سایت HTML", st.session_state.adv_site_html, "vardast_website.html", mime="text/html", key="adv_site_download", use_container_width=True)
             st.caption("برای مشاهده، فایل را در مرورگر باز کن. برای انتشار عمومی به دامنه و میزبانی وب نیاز است.")
-
     # 6) File analyzer
     with tabs[5]:
         st.subheader("📂 تحلیلگر حرفه‌ای فایل")
@@ -3842,10 +4157,10 @@ def render_advanced_toolbox() -> None:
                     st.session_state.adv_file_result = result_text
                 except Exception as exc:
                     show_error("تحلیل فایل ناموفق بود", exc)
+
         if st.session_state.get("adv_file_result"):
             st.markdown(st.session_state.adv_file_result)
             st.download_button("⬇️ دریافت گزارش فایل", st.session_state.adv_file_result, "vardast_file_analysis.md", mime="text/markdown", key="adv_file_download")
-
     # 7) Safe virtual lab
     with tabs[6]:
         st.subheader("🔬 آزمایشگاه مجازی آموزشی")
@@ -3877,7 +4192,6 @@ def render_advanced_toolbox() -> None:
                 st.markdown(advanced_ai("مفهوم علمی را برای دانش‌آموز به زبان ساده و مرحله‌ای توضیح بده: " + lab_question, 0.25, 1000))
             except Exception as exc:
                 show_error("توضیح آزمایش ناموفق بود", exc)
-
     # 8) Workflow automation planner (no arbitrary code execution)
     with tabs[7]:
         st.subheader("⚙️ اتوماسیون هوشمند کارها")
@@ -3887,6 +4201,7 @@ def render_advanced_toolbox() -> None:
         workflow_frequency = st.selectbox("تکرار کار", ["یک‌بار", "روزانه", "هفتگی", "ماهانه", "هنگام وقوع یک رویداد"], key="adv_auto_frequency")
         if st.button("🪄 طراحی گردش‌کار", type="primary", key="adv_auto_run", use_container_width=True):
             if not workflow_goal.strip():
+
                 st.warning("کار موردنظر را شرح بده.")
             else:
                 try:
@@ -3900,10 +4215,10 @@ def render_advanced_toolbox() -> None:
 
 
 
+
 # ============================================================
 # 18. PRACTICAL AI ASSISTANTS — 18 ADDITIONAL FEATURES
 # ============================================================
-
 def render_practical_assistants() -> None:
     """A collection of 18 focused AI utilities using the configured Groq model."""
     st.markdown(
@@ -3911,7 +4226,6 @@ def render_practical_assistants() -> None:
         <p>۱۸ ابزار تازه برای نوشتن، یادگیری، برنامه‌ریزی و تصمیم‌گیری؛ خروجی هر ابزار قابل دریافت است.</p></div>""",
         unsafe_allow_html=True,
     )
-
     tool_specs = {
         "🌍 مترجم هوشمند چندزبانه": "متن را به زبان مقصد ترجمه کن. معنی، لحن و اصطلاحات را حفظ کن؛ ابتدا ترجمه روان و سپس در صورت نیاز نکته‌های دشوار را بیاور.",
         "✍️ ویراستار و اصلاح‌گر نگارش": "متن را از نظر املا، دستور زبان، نشانه‌گذاری، انسجام و روانی ویرایش کن. معنی و اطلاعات اصلی را تغییر نده. ابتدا نسخه ویرایش‌شده و سپس فهرست تغییرات مهم را بده.",
@@ -3923,6 +4237,7 @@ def render_practical_assistants() -> None:
         "📅 برنامه‌ریز مطالعه": "یک برنامه مطالعه واقع‌بینانه و قابل انعطاف بساز. زمان استراحت، مرور فاصله‌دار، تمرین و زمان جبرانی را در نظر بگیر. اگر اطلاعات کافی نیست، فرض‌ها را شفاف اعلام کن.",
         "🗺️ برنامه‌ریز پروژه": "هدف را به مراحل، وظایف کوچک، ترتیب اجرا، وابستگی‌ها، زمان‌بندی تقریبی، ریسک‌ها و معیار پایان موفق تقسیم کن. تخمین‌ها را قطعی جلوه نده.",
         "📝 صورت‌جلسه‌ساز": "از متن خام جلسه، صورت‌جلسه‌ای شامل موضوع، خلاصه بحث، تصمیم‌های قطعی، اقدام‌ها، مسئول هر اقدام و موعدهای ذکرشده بساز. مسئول یا موعد نامشخص را «تعیین نشده» بنویس.",
+
         "❓ سازنده پرسش‌های متداول": "بر اساس متن ورودی، پرسش‌های پرتکرار و پاسخ‌های کوتاه و دقیق بساز. پاسخ خارج از متن را با برچسب «نیازمند منبع» مشخص کن.",
         "📚 واژه‌نامه‌ساز": "اصطلاحات مهم متن را استخراج کن و برای هرکدام تعریف ساده، توضیح دقیق‌تر و یک مثال آموزشی ارائه بده. اصطلاحات تکراری را ادغام کن.",
         "💡 توضیح‌دهنده مفاهیم دشوار": "موضوع را از پایه و با زبان ساده توضیح بده؛ از مثال روزمره، تشبیه، مراحل منطقی و در پایان یک جمع‌بندی استفاده کن. اگر موضوع تخصصی است، ساده‌سازی را با دقت علمی همراه کن.",
@@ -3932,7 +4247,6 @@ def render_practical_assistants() -> None:
         "🔎 تحلیل گزینه‌ها و تصمیم‌یار": "گزینه‌ها را بر اساس معیارهای اعلام‌شده مقایسه کن؛ مزایا، معایب، ریسک‌ها، اطلاعات نامعلوم و شرایطی که هر گزینه مناسب‌تر است را توضیح بده. به‌جای تصمیم قطعی، منطق انتخاب را روشن کن.",
         "📖 سازنده سؤال درک مطلب": "از متن داده‌شده پرسش‌های درک مطلب در سطوح آسان، متوسط و دشوار بساز؛ پاسخ‌نامه مستند به متن و اشاره به بخش پشتیبان را هم اضافه کن. از اطلاعات بیرون متن سؤال نساز.",
     }
-
     selected_tool = st.selectbox(
         "انتخاب ابزار", list(tool_specs.keys()), key="practical_tool_choice"
     )
@@ -3960,10 +4274,10 @@ def render_practical_assistants() -> None:
     extra_context = st.text_area(
         "توضیحات تکمیلی (اختیاری)", height=85, key="practical_tool_context"
     )
-
     if st.button("✨ اجرای دستیار انتخاب‌شده", type="primary", key="practical_tool_run", use_container_width=True):
         if not source_text.strip():
             st.warning("لطفاً ابتدا متن یا اطلاعات ورودی را وارد کن.")
+
         else:
             prompt = (
                 f"ابزار انتخاب‌شده: {selected_tool}\n"
@@ -3982,7 +4296,6 @@ def render_practical_assistants() -> None:
                     st.session_state.practical_tool_result_title = selected_tool
             except Exception as exc:
                 show_error("اجرای دستیار کاربردی ناموفق بود", exc)
-
     result = st.session_state.get("practical_tool_result", "")
     if result:
         st.divider()
@@ -4000,10 +4313,11 @@ def render_practical_assistants() -> None:
 
 
 
+
+
 # ============================================================
 # 19. VARDast 70 EXTRA TOOLS
 # ============================================================
-
 VARDast_70_TOOL_GROUPS = {'🎓 یادگیری و آموزش': [('طراح مسیر یادگیری',
                         'برای مهارت یا موضوع، مسیر یادگیری مرحله\u200cای از پیش\u200cنیاز تا سطح پیشرفته '
                         'بساز؛ هدف هر مرحله، تمرین و معیار عبور را مشخص کن.'),
@@ -4012,6 +4326,7 @@ VARDast_70_TOOL_GROUPS = {'🎓 یادگیری و آموزش': [('طراح مس�
                         'و واژه\u200cهای کلیدی تبدیل کن؛ از متن فراتر نرو مگر اطلاعات تکمیلی خواسته شده '
                         'باشد.'),
                        ('سازنده فلش\u200cکارت پیشرفته',
+
                         'محتوا را به فلش\u200cکارت\u200cهای پرسش/پاسخ کوتاه و مستقل تبدیل کن؛ هر کارت فقط یک '
                         'نکته داشته باشد.'),
                        ('طراح تمرین مرحله\u200cای',
@@ -4060,6 +4375,7 @@ VARDast_70_TOOL_GROUPS = {'🎓 یادگیری و آموزش': [('طراح مس�
                             'فقط با اطلاعاتی که کاربر می\u200cدهد جدول مقایسه رقبا بساز؛ خانه\u200cهای '
                             'نامعلوم را «اطلاعات موجود نیست» بنویس.'),
                            ('طراح فرایند کاری',
+
                             'یک فرایند را به مراحل، ورودی، خروجی، مسئول، کنترل کیفیت و نقاط تحویل تقسیم کن.'),
                            ('سازنده چک\u200cلیست کنترل کیفیت',
                             'برای محصول یا فرایند توصیف\u200cشده، چک\u200cلیست قابل اجرا با معیار قبولی/رد و '
@@ -4108,6 +4424,7 @@ VARDast_70_TOOL_GROUPS = {'🎓 یادگیری و آموزش': [('طراح مس�
                                          ('توضیح\u200cدهنده خطای فنی',
                                           'پیام خطا و قطعه کد را به زبان ساده تحلیل کن؛ علت\u200cهای محتمل '
                                           'را از علت قطعی جدا کن و مراحل تشخیص کم\u200cخطر بده.'),
+
                                          ('طراح تجربه کاربری',
                                           'جریان کاربر، صفحه\u200cها، حالت\u200cهای خالی/خطا/موفقیت و متن '
                                           'دکمه\u200cها را برای محصول توصیف\u200cشده طراحی کن.')],
@@ -4156,6 +4473,7 @@ VARDast_70_TOOL_GROUPS = {'🎓 یادگیری و آموزش': [('طراح مس�
  '🎨 طراحی و خلاقیت': [('طراح هویت برند متنی',
                        'برای نام یا پروژه، شخصیت برند، پیام اصلی، لحن، واژگان و چند شعار پیشنهادی بساز؛ '
                        'ادعای ثبت\u200cپذیری نکن.'),
+
                       ('ایده\u200cپرداز محصول',
                        'ایده\u200cهای محصول را با مسئله هدف، کاربر احتمالی، نمونه اولیه و آزمایش اعتبارسنجی '
                        'ارائه کن.'),
@@ -4204,6 +4522,7 @@ VARDast_70_TOOL_GROUPS = {'🎓 یادگیری و آموزش': [('طراح مس�
                             ('استخراج تصمیم و اقدام',
                              'از متن، تصمیم\u200cهای قطعی، اقدام\u200cها، مسئولان، موعدها و موارد باز را جدا '
                              'کن؛ موارد غایب را نامشخص بنویس.'),
+
                             ('مقایسه نسخه\u200cهای متنی',
                              'دو نسخه متن را از نظر افزوده\u200cها، حذف\u200cها، تغییر معنا و تغییر لحن '
                              'مقایسه کن؛ تفاوت را به\u200cجای حدس نمایش بده.'),
@@ -4216,6 +4535,7 @@ VARDast_70_TOOL_GROUPS = {'🎓 یادگیری و آموزش': [('طراح مس�
                             ('بازبین دسترس\u200cپذیری محتوا',
                              'متن و ساختار رابط را از نظر زبان ساده، عنوان\u200cهای گویا، متن جایگزین '
                              'پیشنهادی و وضوح دستورها بررسی کن.')]}
+
 
 
 
@@ -4251,6 +4571,7 @@ VARDast_EXTRA_TOOL_GROUPS = {
         ("تحلیل پاسخ اشتباه", "پاسخ‌های نادرست را دسته‌بندی کن و برای هر دسته علت احتمالی و تمرین اصلاحی پیشنهاد بده."),
         ("ساخت آزمون تطبیقی", "مسیر آزمون را بر اساس پاسخ درست یا نادرست مرحله قبل طراحی کن؛ سطح را تدریجی تنظیم کن."),
         ("بانک سؤال موضوعی", "از متن منبع بانک سؤال دسته‌بندی‌شده بساز و کنار هر سؤال مبحث و سطح دشواری را درج کن."),
+
         ("آزمون شفاهی", "پرسش‌های شفاهی کوتاه و پیگیری‌کننده بساز تا فهم عمیق و توان توضیح‌دادن سنجیده شود."),
         ("ارزیابی پروژه دانش‌آموزی", "برای پروژه ورودی معیارهای محتوا، فرایند، خلاقیت، دقت و ارائه را با توصیف سطح‌ها تنظیم کن."),
         ("بازخورد سازنده به پاسخ", "به پاسخ دانش‌آموز بازخورد محترمانه بده؛ ابتدا نقطه قوت، سپس خطا و گام اصلاحی را بیان کن."),
@@ -4299,6 +4620,7 @@ VARDast_EXTRA_TOOL_GROUPS = {
         ("تولید تست یکپارچه", "جریان‌های بین اجزای برنامه را به سناریوهای تست قابل اجرا تبدیل کن."),
         ("تحلیل خطای اجرایی", "Traceback و کد مرتبط را بررسی کن؛ علت محتمل را از حدس جدا و اصلاح حداقلی ارائه کن."),
         ("بهینه‌سازی الگوریتم", "پیچیدگی زمانی و حافظه‌ای را تحلیل کن و نسخه ساده‌تر یا سریع‌تر با حفظ خروجی پیشنهاد بده."),
+
         ("تبدیل کد به ماژول", "کد یکپارچه را به ماژول‌های با مسئولیت مشخص تقسیم کن و رابط بین آن‌ها را تعریف کن."),
         ("مستندساز کد", "برای کد توضیح نصب، اجرا، ورودی‌ها، خروجی‌ها، تنظیمات و نمونه استفاده بنویس."),
         ("بررسی امنیت ورودی‌ها", "نقاط ورود داده را از نظر اعتبارسنجی، تزریق، افشای اطلاعات و دسترسی غیرمجاز بررسی کن."),
@@ -4346,6 +4668,7 @@ VARDast_EXTRA_TOOL_GROUPS = {
         ("خلاصه مدیریتی یک‌صفحه‌ای", "مهم‌ترین مسئله، یافته‌ها، تصمیم‌های لازم و ریسک‌ها را در یک صفحه جمع‌بندی کن."),
         ("صورت‌جلسه استاندارد", "یادداشت جلسه را به حاضران، موضوعات، تصمیم‌ها، مسئول اقدام و موعد تبدیل کن؛ موارد نامشخص را علامت بزن."),
         ("تبدیل سند به چک‌لیست", "الزام‌ها و اقدام‌های سند را به چک‌لیست قابل پیگیری با ترتیب و مسئول تبدیل کن."),
+
         ("بازبینی قرارداد از نظر وضوح", "بندهای مبهم، اصطلاحات تعریف‌نشده و موارد نیازمند بررسی تخصصی را شناسایی کن؛ مشاوره حقوقی قطعی نده."),
         ("استخراج تعهدات سند", "تعهدها، طرف مسئول، زمان، شرط و پیامد ذکرشده را از متن استخراج کن."),
         ("ساخت جدول مقایسه پیشنهادها", "پیشنهادها را با معیارهای مشترک، مزیت، محدودیت و اطلاعات ناموجود مقایسه کن."),
@@ -4392,6 +4715,7 @@ VARDast_EXTRA_TOOL_GROUPS = {
         ("برنامه تمرکز", "کارهای نیازمند تمرکز را در بلوک‌های کوتاه با وقفه و معیار پایان سازمان‌دهی کن."),
         ("سیستم پیگیری کارها", "برای وظایف، وضعیت، مسئول، موعد، مانع و یادآور یک الگوی ساده قابل نگهداری طراحی کن."),
     ],
+
     "📣 محتوا و رسانه دیجیتال": [
         ("تقویم محتوایی ماهانه", "برای موضوع و مخاطب داده‌شده تقویم محتوایی با قالب، هدف، پیام و تناوب طراحی کن."),
         ("تبدیل مقاله به پست", "مقاله را به چند پست مستقل تبدیل کن؛ هر پست یک پیام روشن و دعوت به تعامل غیرگمراه‌کننده داشته باشد."),
@@ -4439,6 +4763,7 @@ VARDast_EXTRA_TOOL_GROUPS = {
         ("چک‌لیست خرید آگاهانه", "برای کالای موردنظر معیارهای نیاز، هزینه کل، ضمانت، نگهداری و مقایسه مشخص کن."),
         ("آموزش سود و زیان", "مفهوم درآمد، هزینه، سود و زیان را با اعداد فرضی و محاسبات مرحله‌ای آموزش بده."),
         ("محاسبه درصد و مالیات فرضی", "محاسبه درصد را با نرخ واردشده انجام بده و یادآوری کن نرخ قانونی باید جداگانه بررسی شود."),
+
         ("برنامه کنترل هزینه پروژه", "هزینه برنامه‌ریزی‌شده و واقعی را مقایسه و انحراف‌ها را گزارش کن."),
         ("تحلیل نقطه سربه‌سر آموزشی", "نقطه سربه‌سر را با داده‌های فرضی یا داده کاربر محاسبه و فرمول را توضیح بده."),
         ("چک‌لیست ایمنی مالی دیجیتال", "اصول عمومی محافظت از رمزها، کدهای یک‌بارمصرف و تشخیص پیام مشکوک را آموزش بده."),
@@ -4487,6 +4812,7 @@ VARDast_EXTRA_TOOL_GROUPS = {
         ("توضیح علت و معلول", "زنجیره علت و معلول را با تفکیک مشاهده، فرضیه و شواهد موجود توضیح بده."),
         ("ساخت واژه‌نامه علوم", "واژه‌های تخصصی را با تعریف کوتاه، واحد مرتبط و مثال آموزشی فهرست کن."),
         ("مقایسه نظریه‌ها", "نظریه‌ها یا مدل‌های ارائه‌شده را با فرض‌ها، کاربرد و محدودیت مقایسه کن."),
+
         ("تشخیص خطای محاسباتی", "راه‌حل را خط‌به‌خط بررسی کن و نخستین گام نادرست و روش اصلاح را مشخص کن."),
         ("ساخت مسئله کاربردی", "برای مفهوم داده‌شده مسئله‌ای روزمره و متناسب با سطح یادگیرنده طراحی کن."),
         ("توضیح مفهوم انتزاعی", "مفهوم دشوار را با تشبیه آموزشی توضیح بده و محدودیت تشبیه را نیز بیان کن."),
@@ -4535,6 +4861,7 @@ VARDast_EXTRA_TOOL_GROUPS = {
         ("برنامه رویداد کوچک", "هدف، مهمان‌ها، فضا، زمان‌بندی، مسئولیت و برنامه جایگزین را تنظیم کن."),
         ("چک‌لیست جابه‌جایی", "کارهای پیش از جابه‌جایی، روز انتقال و پس از استقرار را مرحله‌بندی کن."),
         ("برنامه خرید خانه", "نیازها را بر اساس اولویت، بودجه فرضی، ابعاد و نگهداری دسته‌بندی کن."),
+
         ("مدیریت اسناد شخصی", "یک ساختار امن و قابل جست‌وجو برای دسته‌بندی اسناد پیشنهاد کن؛ اطلاعات حساس را در خروجی تکرار نکن."),
         ("تقویم مناسبت‌ها", "مناسبت‌ها و کارهای مربوط را به تقویم با موعد آماده‌سازی و یادآور تبدیل کن."),
         ("برنامه آماده‌سازی مهمانی", "فهرست خرید، آماده‌سازی، زمان‌بندی و تقسیم وظایف برای رویداد بساز."),
@@ -4546,9 +4873,7 @@ VARDast_EXTRA_TOOL_GROUPS = {
         ("چک‌لیست آماده‌سازی اضطراری عمومی", "اقلام و اطلاعات عمومی آمادگی شرایط اضطراری را بر اساس توصیه‌های رسمی قابل بررسی فهرست کن."),
     ],
 }
-
 VARDast_70_TOOL_GROUPS.update(VARDast_EXTRA_TOOL_GROUPS)
-
 def render_70_tools() -> None:
     """Render the searchable library of 355 focused prompt-driven workflows."""
     total_tools = sum(len(items) for items in VARDast_70_TOOL_GROUPS.values())
@@ -4562,7 +4887,6 @@ def render_70_tools() -> None:
         "این ابزارها از مدل هوش مصنوعی فعلی ور دست استفاده می‌کنند. "
         "آن‌ها خروجی متنی تولید می‌کنند و به‌تنهایی وب‌گردی، اجرای کد یا اقدام بیرونی انجام نمی‌دهند."
     )
-
     tool_query = st.text_input("🔎 جست‌وجوی ابزار در کتابخانه ابزارها", key="tools70_search", placeholder="مثلاً برنامه‌نویسی، خلاصه‌سازی، پژوهش...")
     categories = list(VARDast_70_TOOL_GROUPS.keys())
     if tool_query.strip():
@@ -4582,6 +4906,7 @@ def render_70_tools() -> None:
     if tool_query.strip():
         category_tools = [
             (name, prompt) for name, prompt in category_tools
+
             if tool_query.lower() in name.lower() or tool_query.lower() in prompt.lower()
         ]
     names = [item[0] for item in category_tools]
@@ -4603,7 +4928,6 @@ def render_70_tools() -> None:
     with fav_col2:
         st.caption(f"ابزارهای موردعلاقه: {len(favorites)}")
     st.info(instruction)
-
     uploaded = st.file_uploader(
         "افزودن فایل مرجع (اختیاری: PDF، TXT یا MD)",
         type=["pdf", "txt", "md", "csv", "docx", "pptx", "xlsx"],
@@ -4630,8 +4954,8 @@ def render_70_tools() -> None:
     constraints = st.text_area(
         "محدودیت‌ها یا توضیحات تکمیلی (اختیاری)",
         height=80, key="tools70_constraints",
-    )
 
+    )
     if st.button("✨ اجرای ابزار", type="primary", key="tools70_run", use_container_width=True):
         source_text = source.strip()
         if uploaded is not None:
@@ -4663,7 +4987,6 @@ def render_70_tools() -> None:
                 st.success("خروجی آماده شد.")
             except Exception as exc:
                 show_error("اجرای ابزار ناموفق بود", exc)
-
     result = st.session_state.get("tools70_result", "")
     if result:
         st.divider()
@@ -4680,10 +5003,10 @@ def render_70_tools() -> None:
 
 
 
+
 # ============================================================
 # 20. CRYPTO LEARNING & PAPER-TRADING LAB (EDUCATIONAL ONLY)
 # ============================================================
-
 @st.cache_data(ttl=120, show_spinner=False)
 def fetch_crypto_market_data() -> list[dict[str, Any]]:
     """Fetch public market snapshots. Provider availability/rate limits may vary."""
@@ -4746,7 +5069,6 @@ def render_crypto_lab() -> None:
         "برای افراد زیر ۱۸ سال فقط از حالت آموزشی و مجازی استفاده شود؛ کیف پول یا حساب صرافی متصل نیست."
     )
     tab_market, tab_paper, tab_learn = st.tabs(["📈 نمای بازار", "🧪 تمرین مجازی", "📘 آموزش و تحلیل مفهومی"])
-
     with tab_market:
         st.subheader("نمای کلی بازار رمزارز")
         if st.button("🔄 به‌روزرسانی داده بازار", key="crypto_refresh"):
@@ -4775,6 +5097,7 @@ def render_crypto_lab() -> None:
                 a, b, c, d = st.columns(4)
                 a.metric("قیمت فعلی", _crypto_fmt(chosen["price"]))
                 b.metric("تغییر ۲۴ ساعت", f'{chosen["change_24h"]:+.2f}%')
+
                 c.metric("حجم ۲۴ ساعت", _crypto_fmt(chosen["volume_24h"]))
                 d.metric("رتبه ارزش بازار", f'#{chosen["rank"]}')
                 st.caption(f'آخرین زمان گزارش‌شده توسط منبع: {chosen["updated"] or "اعلام نشده"}')
@@ -4783,7 +5106,6 @@ def render_crypto_lab() -> None:
             st.error("داده زنده بازار فعلاً در دسترس نیست. ممکن است شبکه میزبان یا محدودیت سرویس مانع دریافت شده باشد.")
             st.caption(f"جزئیات فنی: {str(exc)[:240]}")
             st.info("می‌توانی از زبانه آموزش برای یادگیری مفاهیم استفاده کنی؛ قیمت ساختگی نمایش داده نمی‌شود.")
-
     with tab_paper:
         st.subheader("سبد تمرینی با موجودی مجازی")
         st.caption("اطلاعات این شبیه‌ساز فقط در نشست فعلی مرورگر نگهداری می‌شود و پول واقعی درگیر نیست.")
@@ -4820,6 +5142,7 @@ def render_crypto_lab() -> None:
                         st.session_state.crypto_paper_cash = cash - gross - fee
                         holdings[coin_symbol] = current_qty + float(quantity)
                     else:
+
                         st.session_state.crypto_paper_cash = cash + gross - fee
                         holdings[coin_symbol] = max(0.0, current_qty - float(quantity))
                     st.session_state.crypto_paper_history.insert(0, {
@@ -4855,7 +5178,6 @@ def render_crypto_lab() -> None:
         except Exception as exc:
             st.warning("برای تمرین مجازی، دریافت قیمت مرجع از سرویس عمومی لازم است و فعلاً انجام نشد.")
             st.caption(str(exc)[:240])
-
     with tab_learn:
         st.subheader("آموزش مفاهیم بازار")
         concepts = {
@@ -4867,6 +5189,7 @@ def render_crypto_lab() -> None:
             "استیبل‌کوین": "توکنی که معمولاً برای دنبال‌کردن ارزش یک دارایی مرجع طراحی می‌شود؛ حفظ برابری آن تضمین‌شده نیست.",
             "کیف پول": "ابزاری برای مدیریت کلیدهای دسترسی دارایی دیجیتال؛ نگهداری امن کلیدها اهمیت حیاتی دارد.",
             "کارمزد شبکه": "هزینه پردازش تراکنش در شبکه که با شلوغی شبکه و سازوکار آن تغییر می‌کند.",
+
         }
         concept = st.selectbox("مفهوم موردنظر", list(concepts), key="crypto_concept")
         st.info(concepts[concept])
@@ -4912,9 +5235,9 @@ def render_app_settings() -> None:
     st.dataframe(status, use_container_width=True, hide_index=True)
     if CLIENT_INIT_ERRORS:
         with st.expander("جزئیات خطای راه‌اندازی سرویس‌ها"):
+
             for name, detail in CLIENT_INIT_ERRORS.items():
                 st.write(f"**{name}:** {detail}")
-
     st.subheader("مدیریت حافظه موقت")
     st.caption("پاک‌کردن حافظه موقت، فایل‌ها و خروجی‌های ذخیره‌شده در حساب کاربری را حذف نمی‌کند؛ فقط نتایج موقت محاسبه‌شده را پاک می‌کند.")
     c1, c2 = st.columns(2)
@@ -4928,7 +5251,6 @@ def render_app_settings() -> None:
     with c2:
         if st.button("🔄 تازه‌سازی صفحه", use_container_width=True, key="settings_rerun"):
             st.rerun()
-
     st.subheader("اتصال موتورهای هوش مصنوعی")
     integration_rows = [
         {"سرویس": f"موتور متن ({AI_PROVIDER_LABEL})", "وضعیت": "فعال" if groq else f"نیازمند {AI_KEY_ENV}"},
@@ -4939,8 +5261,9 @@ def render_app_settings() -> None:
         {"سرویس": "Supabase", "وضعیت": "فعال" if db_ready() else "اتصال تنظیم نشده"},
     ]
     st.dataframe(integration_rows, use_container_width=True, hide_index=True)
-    st.caption(f"موتور متن: {AI_PROVIDER_LABEL} · مدل متن: {AI_MODEL} · مدل تصویر Gemini: {GEMINI_IMAGE_MODEL} · مدل تحلیل سند: {GEMINI_DOC_MODEL}. کلیدها فقط از Environment Variables خوانده می‌شوند؛ مقدار محرمانه آن‌ها نمایش داده نمی‌شود.")
-
+    fallback_label = "Groq" if AI_PROVIDER == "1xai" else "1xAI"
+    fallback_ready = bool(_secondary_ai_client)
+    st.caption(f"موتور اصلی: {AI_PROVIDER_LABEL} · موتور پشتیبان: {fallback_label} ({'آماده' if fallback_ready else 'کلید تنظیم نشده'}) · مدل متن: {AI_MODEL} · مدل تصویر Gemini: {GEMINI_IMAGE_MODEL} · مدل تحلیل سند: {GEMINI_DOC_MODEL}. کلیدها فقط از Environment Variables خوانده می‌شوند؛ مقدار محرمانه آن‌ها نمایش داده نمی‌شود.")
     st.subheader("وضعیت نشست فعلی")
     metrics = [
         {"مورد": "تعداد پیام‌های گفتگوی باز", "مقدار": len(st.session_state.get("messages", []))},
@@ -4950,7 +5273,6 @@ def render_app_settings() -> None:
         {"مورد": "حجم متن منبع آکادمی (نویسه)", "مقدار": len(st.session_state.get("tutor_source_text", ""))},
     ]
     st.dataframe(metrics, use_container_width=True, hide_index=True)
-
     st.subheader("راهنمای رفع کندی")
     st.markdown(
         "- اگر فقط تصویرسازی کند است، محدودیت سرویس عمومی تصویرسازی یا شبکه را بررسی کن؛ تولید تصویر ذاتاً زمان‌بر است.\n"
@@ -4958,14 +5280,15 @@ def render_app_settings() -> None:
         "- اگر پاسخ چت طولانی است، ور دست تاریخچه را با سقف مشخص به مدل می‌فرستد تا درخواست بیش از حد بزرگ نشود.\n"
         "- برای PDF اسکن‌شده یا نمودارهای تصویری، در صورت تنظیم GEMINI_API_KEY می‌توانی با اجازه صریح از تحلیل بصری Gemini استفاده کنی؛ در غیر این صورت OCR جداگانه لازم است.\n"
         "- کلیدهای API را فقط در Environment Variables سرویس Render نگه دار و در کد یا تصویر صفحه منتشر نکن."
+
     )
+
 
 
 
 # ============================================================
 # 20.5 INDEPENDENT CREATION STUDIOS
 # ============================================================
-
 def _extract_code_block(raw: str, language: str = "") -> str:
     """Extract the first fenced code block, otherwise return the model output."""
     text = (raw or "").strip()
@@ -4985,7 +5308,6 @@ def render_programming_studio() -> None:
     """Independent coding workspace: prompt, editor, AI review and file export."""
     _studio_header("💻", "استودیوی برنامه‌نویسی", "محیط مستقل برای تولید، ویرایش، توضیح و بازبینی کد.")
     st.caption("این محیط کد را تولید و بررسی می‌کند؛ اجرای کد روی سرور ور دست انجام نمی‌شود.")
-
     languages = ["Python", "JavaScript", "HTML", "CSS", "SQL", "Java", "C++", "Dart / Flutter", "زبان دیگر"]
     left, right = st.columns([1, 1])
     with left:
@@ -4998,7 +5320,6 @@ def render_programming_studio() -> None:
     with right:
         project_name = st.text_input("نام پروژه", key="coding_studio_project", placeholder="مثلاً مدیریت کارها")
         output_name = st.text_input("نام فایل خروجی", key="coding_studio_filename", placeholder="مثلاً main.py")
-
     request_text = st.text_area(
         "شرح کاری که می‌خواهی انجام شود",
         height=115,
@@ -5007,6 +5328,7 @@ def render_programming_studio() -> None:
     )
     existing_code = st.text_area(
         "کد فعلی یا پیام خطا (اختیاری)",
+
         height=220,
         key="coding_studio_input",
         placeholder="کد فعلی یا متن خطا را اینجا قرار بده...",
@@ -5036,7 +5358,6 @@ def render_programming_studio() -> None:
                     st.session_state.coding_studio_result = advanced_ai(prompt, 0.2, 4200)
             except Exception as exc:
                 show_error("استودیوی برنامه‌نویسی", exc)
-
     result = st.session_state.get("coding_studio_result", "")
     if result:
         st.markdown("### خروجی دستیار")
@@ -5055,6 +5376,7 @@ def render_programming_studio() -> None:
         st.download_button(
             "⬇️ دریافت فایل کد",
             edited,
+
             file_name=filename,
             mime="text/plain",
             key="coding_studio_download",
@@ -5066,7 +5388,6 @@ def render_web_studio() -> None:
     """Standalone website builder with downloadable HTML and in-app preview."""
     _studio_header("🌐", "استودیوی وب‌سازی", "از ایده تا صفحه وب؛ طراحی، تولید کد، پیش‌نمایش و دریافت فایل.")
     st.caption("خروجی این نسخه یک فایل مستقل HTML است؛ انتشار عمومی سایت به میزبانی و دامنه نیاز دارد.")
-
     c1, c2 = st.columns(2)
     with c1:
         site_name = st.text_input("نام سایت", key="web_studio_name", placeholder="مثلاً آکادمی من")
@@ -5088,7 +5409,6 @@ def render_web_studio() -> None:
             key="web_studio_sections",
         )
         accent = st.text_input("رنگ اصلی دلخواه (اختیاری)", key="web_studio_accent", placeholder="مثلاً آبی یا #315caa")
-
     description = st.text_area(
         "توضیح سایت و امکانات موردنیاز",
         height=120,
@@ -5104,6 +5424,7 @@ def render_web_studio() -> None:
 نوع: {site_type}
 زبان: {site_language}
 سبک بصری: {design}
+
 رنگ اصلی: {accent or 'متناسب با طراحی'}
 بخش‌ها: {sections}
 شرح و امکانات:
@@ -5127,7 +5448,6 @@ def render_web_studio() -> None:
                 st.session_state.web_studio_html = html_code
             except Exception as exc:
                 show_error("ساخت وب‌سایت ناموفق بود", exc)
-
     html_code = st.session_state.get("web_studio_html", "")
     if html_code:
         st.markdown("### پیش‌نمایش وب‌سایت")
@@ -5168,7 +5488,6 @@ def render_game_studio() -> None:
             ["رنگارنگ", "پیکسلی", "مینیمال", "فضایی", "فانتزی", "تیره و نئونی"],
             key="game_studio_visual",
         )
-
     mechanics = st.text_area(
         "قوانین و امکانات بازی",
         height=130,
@@ -5200,12 +5519,12 @@ def render_game_studio() -> None:
                 with st.spinner("در حال ساخت نمونه بازی..."):
                     raw = advanced_ai(prompt, 0.45, 6000)
                 game_html = _extract_code_block(raw, "html")
+
                 if "<html" not in game_html.lower() and "<!doctype" not in game_html.lower():
                     raise ValueError("خروجی HTML کامل نبود؛ دوباره با شرح دقیق‌تر امتحان کن.")
                 st.session_state.game_studio_html = game_html
             except Exception as exc:
                 show_error("ساخت بازی ناموفق بود", exc)
-
     game_html = st.session_state.get("game_studio_html", "")
     if game_html:
         st.markdown("### پیش‌نمایش و اجرای بازی")
@@ -5224,6 +5543,8 @@ def render_game_studio() -> None:
                 use_container_width=True,
             )
         st.caption("فایل HTML را می‌توانی در مرورگر باز کنی. برای تبدیل به اپ موبایل یا انتشار فروشگاهی، مرحله بسته‌بندی جداگانه لازم است.")
+
+
 
 
 
@@ -5255,7 +5576,6 @@ def _on_create_select_change() -> None:
         st.session_state.vd_create_tool = chosen
         st.session_state.app_section = chosen
         st.session_state.vd_open_studio_active = True
-
 def render_home_workspace() -> None:
     st.markdown(
         """
@@ -5292,10 +5612,10 @@ def render_home_workspace() -> None:
                 # Do not mutate vd_home_quick_prompt here: Streamlit owns that
                 # widget key after text_input has been instantiated.
                 safe_rerun()
-
     st.markdown("#### فضاهای ور دست")
     cards = [
         ("💬", "گفتگوی هوشمند", "پرسش، فایل، تصویر و صدا", "چت", ""),
+
         ("🎨", "استودیوی تصویر", "ساخت و ویرایش تصویر", "ساختن", "استودیوی تصویرسازی"),
         ("🎓", "آکادمی هوشمند", "یادگیری و معلم خصوصی", "آکادمی", ""),
         ("🧩", "ابزارهای خلاق", "وب، کد، صوت و پروژه", "ساختن", "استودیوی برنامه‌نویسی"),
@@ -5320,7 +5640,6 @@ def render_home_workspace() -> None:
                     st.session_state.app_section = tool
                     st.session_state.vd_open_studio_active = True
                 st.rerun()
-
     st.markdown("#### نمای کلی")
     overview_html = (
         f'<div class="vd-overview-strip">'
@@ -5343,6 +5662,7 @@ def render_multi_ai_desk() -> None:
             try:
                 with st.spinner("در حال دریافت پاسخ‌ها..."):
                     primary = groq.chat.completions.create(model=AI_MODEL,
+
                         messages=[{"role": "system", "content": SYSTEM_PROMPT},
                                   {"role": "user", "content": prompt[:16000]}],
                         temperature=0.3, max_tokens=2600)
@@ -5384,6 +5704,7 @@ def render_create_workspace() -> None:
     )
     st.session_state.vd_create_tool=chosen
     if st.session_state.get("vd_open_studio_active") and chosen != st.session_state.get("app_section"):
+
         st.session_state.vd_open_studio_active = False
     if st.button("باز کردن استودیو",type="primary",use_container_width=True,key="vd_open_studio"):
         st.session_state.app_section=chosen
@@ -5391,12 +5712,10 @@ def render_create_workspace() -> None:
         st.rerun()
     if st.session_state.get("vd_open_studio_active"):
         render_selected_studio(st.session_state.app_section)
-
 def render_selected_studio(section: str) -> None:
     funcs={"استودیوی موسیقی":globals().get("render_music_studio"),"آزمایشگاه پرامپت":globals().get("render_prompt_lab"),"سازنده دستیار":globals().get("render_agent_builder"),"گردش‌کار چندعاملی":globals().get("render_multi_agent_workflow"),"استودیوی برنامه‌نویسی":render_programming_studio,"استودیوی وب‌سازی":render_web_studio,"استودیوی بازی‌سازی":render_game_studio,"مرکز فایل و تحلیل":render_file_analysis_center,"استودیوی تصویرسازی":render_image_studio,"استودیوی پاورپوینت":render_presentation_studio,"استودیوی صوت هوشمند":render_audio_studio,"ابزارهای پیشرفته":render_advanced_toolbox,"دستیارهای کاربردی":render_practical_assistants,"مرکز ۳۵۵ ابزار":render_70_tools,"آزمایشگاه رمزارز":render_crypto_lab,"میز هوش مصنوعی چندمدلی":render_multi_ai_desk,"مدیر شخصی":render_personal_manager}
     fn=funcs.get(section)
     if fn: fn()
-
 def render_chat_workspace() -> None:
     st.markdown('<div class="vd-eyebrow">CHAT WORKSPACE</div><div class="vd-heading">گفتگو با ور دست</div>',unsafe_allow_html=True)
     st.caption(f"موتور فعال: {selected_ai_name()}")
@@ -5428,7 +5747,6 @@ def render_chat_workspace() -> None:
 # ============================================================
 # 20.6 NEW CREATIVE + PRODUCTIVITY WORKSPACES
 # ============================================================
-
 def _vd_studio_head(icon: str, title: str, subtitle: str) -> None:
     st.markdown(
         f'<div class="vd-kicker">VARDAST CREATIVE SUITE</div>'
@@ -5465,6 +5783,7 @@ def render_music_studio() -> None:
         "پاپ": "Contemporary pop production, memorable melodic hook, clean arrangement and polished mix",
         "هیپ‌هاپ": "Modern hip-hop instrumental, expressive drum groove, deep bass and atmospheric sample textures",
         "لوفای": "Lo-fi instrumental, mellow dusty drums, warm keys, gentle vinyl-like texture",
+
         "کلاسیک": "Orchestral classical arrangement, expressive strings, piano and dynamic acoustic performance",
         "سینمایی": "Cinematic instrumental score, evolving orchestral layers, emotional arc and spacious sound design",
         "سنتی ایرانی": "Persian traditional instrumental, nuanced acoustic timbres, modal melodic phrasing and tasteful percussion",
@@ -5507,6 +5826,7 @@ def render_prompt_lab() -> None:
         format_out = st.selectbox("قالب خروجی", ["پرامپت ساده", "پرامپت با بخش‌بندی", "پرامپت به همراه معیار ارزیابی"], key="vd_prompt_format")
     idea = st.text_area("ایده یا درخواست خام", height=150, key="vd_prompt_idea", placeholder="دقیقاً توضیح بده چه نتیجه‌ای می‌خواهی...")
     constraints = st.text_area("محدودیت‌ها و ترجیحات", height=90, key="vd_prompt_constraints", placeholder="مخاطب، لحن، سبک، اندازه، فناوری، موارد ممنوع و...")
+
     if st.button("🚀 مهندسی پرامپت", type="primary", use_container_width=True, key="vd_prompt_run"):
         if not idea.strip():
             st.warning("ابتدا ایده را وارد کن.")
@@ -5552,6 +5872,7 @@ def render_agent_builder() -> None:
             prompt = f"""یک System Prompt باکیفیت برای دستیار زیر بنویس.
 نام: {name or 'دستیار ور دست'}
 نقش: {role}
+
 لحن: {tone}
 ابتکار: {autonomy}
 مأموریت: {mission}
@@ -5599,6 +5920,7 @@ def render_multi_agent_workflow() -> None:
                                       text=f"مرحله {idx+1}/{len(roles)}: {role}")
                     with st.spinner(f"اجرای مرحله {role}..."):
                         result = advanced_ai(prompt, 0.25, 1800)
+
                     stage_outputs.append({"role": role, "output": result})
                     previous += f"\n\n### {role}\n{result}"
                 progress.progress(1.0, text="بازبینی نهایی...")
@@ -5620,6 +5942,8 @@ def render_multi_agent_workflow() -> None:
             file_name="vardast_workflow_report.txt", mime="text/plain",
             use_container_width=True, key="vd_flow_download")
     st.caption("هر نقش به‌صورت درخواست جداگانه اجرا می‌شود؛ این نسخه هنوز عامل‌های مستقلِ دارای ابزار و اجرای موازی نیست.")
+
+
 
 
 
@@ -5646,6 +5970,7 @@ def manager_save_data() -> bool:
     if not uid or not db_ready():
         return False
     try:
+
         result = supabase.table("academy_profiles").select("data").eq("user_id", uid).limit(1).execute()
         rows = result.data or []
         payload = rows[0].get("data", {}) if rows and isinstance(rows[0].get("data"), dict) else {}
@@ -5694,6 +6019,7 @@ def render_personal_manager() -> None:
                 if st.button("حذف", key=f"vd_task_del_{idx}"):
                     tasks.remove(item)
                     manager_save_data()
+
                     st.rerun()
         st.info("یادآورها در فهرست ثبت می‌شوند؛ اعلان خودکار هنگام بسته‌بودن برنامه به سرویس زمان‌بندی بیرونی نیاز دارد.")
     with t_money:
@@ -5742,6 +6068,7 @@ def render_personal_manager() -> None:
                 try:
                     st.session_state.vd_plan_result = advanced_ai(
                         "یک برنامه واقع‌بینانه با اولویت‌بندی و استراحت بساز. هدف:\n" + planning, 0.25, 2200)
+
                 except Exception as exc:
                     show_error("ساخت برنامه ناموفق بود", exc)
         if st.session_state.get("vd_plan_result"):
@@ -5750,9 +6077,27 @@ def render_personal_manager() -> None:
 
 def render_account_security() -> None:
     st.subheader("امنیت حساب")
-    st.caption("برای تغییر رمز، یک پیوند بازیابی به ایمیل حساب ارسال می‌شود. قابلیت ارسال به پیکربندی درست ایمیل در Supabase وابسته است.")
+    st.caption("می‌توانی رمز را در همین نشست تغییر بدهی یا پیوند بازیابی را به ایمیل حساب ارسال کنی.")
     email = current_email()
     st.write(f"ایمیل حساب: **{email}**")
+    with st.form("vd_change_password_form", clear_on_submit=True):
+        new_password = st.text_input("رمز عبور جدید (حداقل ۸ نویسه)", type="password")
+        confirm_password = st.text_input("تکرار رمز عبور جدید", type="password")
+        change_password = st.form_submit_button("🔐 تغییر رمز عبور", use_container_width=True, type="primary")
+    if change_password:
+        if not supabase or not st.session_state.get("user"):
+            st.error("ابتدا وارد حساب کاربری شو.")
+        elif len(new_password) < 8:
+            st.warning("رمز عبور باید حداقل ۸ نویسه داشته باشد.")
+        elif new_password != confirm_password:
+            st.warning("رمز عبور و تکرار آن یکسان نیستند.")
+        else:
+            try:
+                supabase.auth.update_user({"password": new_password})
+                st.success("رمز عبور حساب با موفقیت تغییر کرد.")
+            except Exception as exc:
+                show_error("تغییر رمز عبور ناموفق بود", exc)
+    st.divider()
     if st.button("✉️ ارسال پیوند بازیابی رمز", key="vd_password_reset", use_container_width=True):
         if not supabase or not email or email == "کاربر":
             st.error("اتصال حساب یا ایمیل معتبر در دسترس نیست.")
@@ -5762,6 +6107,7 @@ def render_account_security() -> None:
                 st.success("در صورت فعال بودن سرویس ایمیل Supabase، پیوند بازیابی برای ایمیل حساب ارسال شد.")
             except Exception as exc:
                 show_error("ارسال پیوند بازیابی ناموفق بود", exc)
+
 
 
 
@@ -5787,6 +6133,7 @@ def apply_vardast_appearance() -> None:
     .vd-overview-item b,.vd-overview-credit b{display:block;font-size:.79rem;font-weight:600;margin-top:3px;color:#c0cad8;overflow-wrap:anywhere}
     .vd-overview-credit{grid-column:1/-1;background:rgba(105,120,145,.07)}
     div[data-testid="stHorizontalBlock"] button[kind="primary"]{box-shadow:0 3px 12px rgba(72,118,210,.16)}
+
     @media(max-width:640px){.vd-overview-strip{grid-template-columns:1fr 1fr}.vd-overview-credit{grid-column:1/-1}}
     """ if compact else ""
     light_css = """
@@ -5829,9 +6176,15 @@ def main() -> None:
     if tab=="ساختن":
         render_create_workspace(); return
     if tab=="کتابخانه":
-        st.markdown('<div class="vd-eyebrow">PERSONAL LIBRARY</div><div class="vd-heading">کتابخانه شما</div>',unsafe_allow_html=True)
-        render_knowledge_library(); return
+        st.markdown('<div class="vd-eyebrow">LIBRARY & KNOWLEDGE</div><div class="vd-heading">کتابخانه و منابع دانش</div>',unsafe_allow_html=True)
+        knowledge_tab, personal_tab = st.tabs(["📚 منبع دانش", "🗃️ کتابخانه شخصی"])
+        with knowledge_tab:
+            render_knowledge_library()
+        with personal_tab:
+            render_personal_library()
+        return
     if tab=="آکادمی":
+
         st.markdown('<div class="vd-eyebrow">LEARNING SPACE</div><div class="vd-heading">آکادمی ور دست</div>',unsafe_allow_html=True)
         render_academy_page(); return
     if tab=="تنظیمات":
