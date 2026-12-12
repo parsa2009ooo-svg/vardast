@@ -43,10 +43,12 @@ import streamlit as st
 import streamlit.components.v1 as components
 COOKIE_IMPORT_ERROR = ""
 try:
-    from st_cookies_manager import EncryptedCookieManager
+    import extra_streamlit_components as stx
+    from cryptography.fernet import Fernet, InvalidToken
 except Exception as _cookie_import_exc:
-    EncryptedCookieManager = None
-
+    stx = None
+    Fernet = None
+    InvalidToken = Exception
     COOKIE_IMPORT_ERROR = f"{type(_cookie_import_exc).__name__}: {str(_cookie_import_exc)[:240]}"
 from gtts import gTTS
 from openai import OpenAI
@@ -487,15 +489,16 @@ if COOKIE_PASSWORD and len(COOKIE_PASSWORD) < 32:
     # Require a long independent secret; never derive it from a public API key.
     COOKIE_PASSWORD = ""
 VD_COOKIES = None
-VD_COOKIE_READY = False
-if EncryptedCookieManager and COOKIE_PASSWORD:
+VD_COOKIE_CIPHER = None
+if stx is not None and Fernet is not None and COOKIE_PASSWORD:
     try:
-
-        VD_COOKIES = EncryptedCookieManager(prefix="vardast/", password=COOKIE_PASSWORD)
-        VD_COOKIE_READY = bool(VD_COOKIES.ready())
-    except Exception:
+        _cookie_fernet_key = base64.urlsafe_b64encode(hashlib.sha256(COOKIE_PASSWORD.encode("utf-8")).digest())
+        VD_COOKIE_CIPHER = Fernet(_cookie_fernet_key)
+        VD_COOKIES = stx.CookieManager(key="vardast_cookie_manager")
+    except Exception as _cookie_component_exc:
         VD_COOKIES = None
-        VD_COOKIE_READY = False
+        VD_COOKIE_CIPHER = None
+        COOKIE_IMPORT_ERROR = f"{type(_cookie_component_exc).__name__}: {str(_cookie_component_exc)[:240]}"
 
 
 def current_user_id() -> Optional[str]:
@@ -547,16 +550,19 @@ def optional_db_call(label: str, fn):
 def persist_auth_session(session_obj) -> None:
     if VD_COOKIES and session_obj:
         token = getattr(session_obj, "refresh_token", None)
-        if token:
-            VD_COOKIES["refresh_token"] = token
-            VD_COOKIES.save()
+        if token and VD_COOKIE_CIPHER:
+            # Encrypt the Supabase refresh token before storing it in the browser cookie.
+            encrypted_token = VD_COOKIE_CIPHER.encrypt(token.encode("utf-8")).decode("ascii")
+            VD_COOKIES.set("vardast_refresh_token", encrypted_token, key="vardast_set_refresh", path="/", max_age=30 * 24 * 60 * 60, secure=True, same_site="lax")
+
 def restore_auth_session() -> bool:
     if st.session_state.get("user") or not supabase or not VD_COOKIES:
         return bool(st.session_state.get("user"))
-    token = VD_COOKIES.get("refresh_token")
-    if not token:
+    encrypted_token = VD_COOKIES.get("vardast_refresh_token")
+    if not encrypted_token or not VD_COOKIE_CIPHER:
         return False
     try:
+        token = VD_COOKIE_CIPHER.decrypt(encrypted_token.encode("ascii"), ttl=30 * 24 * 60 * 60).decode("utf-8")
         result = supabase.auth.refresh_session(token)
         if result and result.user and result.session:
             st.session_state.user = result.user
@@ -565,16 +571,15 @@ def restore_auth_session() -> bool:
             return True
     except Exception:
         try:
-            VD_COOKIES["refresh_token"] = ""
-            VD_COOKIES.save()
+            VD_COOKIES.delete("vardast_refresh_token", key="vardast_delete_refresh")
         except Exception:
             pass
     return False
+
 def clear_persisted_auth() -> None:
     if VD_COOKIES:
         try:
-            VD_COOKIES["refresh_token"] = ""
-            VD_COOKIES.save()
+            VD_COOKIES.delete("vardast_refresh_token", key="vardast_delete_refresh")
         except Exception:
             pass
 # ============================================================
@@ -596,9 +601,9 @@ def auth_screen() -> None:
     if supabase is None:
         st.error("اتصال حساب کاربری تنظیم نشده است. تنظیمات Supabase را در Render بررسی کن.")
         return
-    if EncryptedCookieManager is None or not COOKIE_PASSWORD:
+    if stx is None or Fernet is None or not COOKIE_PASSWORD or VD_COOKIES is None:
         detail = f" جزئیات: {COOKIE_IMPORT_ERROR}" if COOKIE_IMPORT_ERROR else ""
-        reason = "بسته مدیریت Cookie نصب نیست" if EncryptedCookieManager is None else "COOKIE_PASSWORD مستقل و حداقل ۳۲ کاراکتری تنظیم نشده است"
+        reason = "بسته مدیریت Cookie نصب نیست" if stx is None or Fernet is None or VD_COOKIES is None else "COOKIE_PASSWORD مستقل و حداقل ۳۲ کاراکتری تنظیم نشده است"
         st.warning(f"{reason}؛ ورود فعلی کار می‌کند اما ماندگاری ورود پس از بستن برنامه فعال نیست." + detail)
     login_tab, signup_tab, recovery_tab = st.tabs(["ورود", "ایجاد حساب", "بازیابی رمز عبور"])
     with login_tab:
@@ -1253,10 +1258,12 @@ def _cloudflare_image(full_prompt: str, width: int, height: int) -> bytes:
     if not CLOUDFLARE_ACCOUNT_ID or not CLOUDFLARE_API_TOKEN:
         raise RuntimeError("متغیرهای CLOUDFLARE_ACCOUNT_ID و CLOUDFLARE_API_TOKEN در Render تنظیم نشده‌اند.")
     endpoint = f"https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/run/{CLOUDFLARE_IMAGE_MODEL}"
+    # FLUX.1 Schnell accepts only prompt and steps. Sending width/height/num_steps
+    # causes Cloudflare error 5006 because its input schema rejects extra fields.
     response = requests.post(endpoint, headers={
         "Authorization": f"Bearer {CLOUDFLARE_API_TOKEN}",
         "Content-Type": "application/json",
-    }, json={"prompt": full_prompt, "width": width, "height": height, "num_steps": 4}, timeout=(15, 120))
+    }, json={"prompt": full_prompt[:2048], "steps": 4}, timeout=(15, 120))
     if response.status_code != 200:
         detail = response.text[:500]
         raise RuntimeError(f"Cloudflare Workers AI خطا داد (HTTP {response.status_code}): {detail}")
@@ -6265,9 +6272,6 @@ def apply_vardast_appearance() -> None:
 
 def main() -> None:
     apply_vardast_appearance()
-    if EncryptedCookieManager and COOKIE_PASSWORD and VD_COOKIES is not None and not VD_COOKIE_READY:
-        st.info("در حال آماده‌سازی نشست مرورگر؛ اگر این پیام ماندگار شد، صفحه را یک‌بار تازه‌سازی کن.")
-        st.stop()
     if not st.session_state.user:
         restore_auth_session()
     if not st.session_state.user:
