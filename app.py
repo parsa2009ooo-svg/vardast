@@ -1243,7 +1243,7 @@ def improve_image_prompt(prompt: str) -> str:
         result = groq.chat.completions.create(
             model=AI_MODEL,
             messages=[
-                {"role": "system", "content": "این توضیح تصویر را به یک prompt دقیق انگلیسی تبدیل کن. فقط prompt را خروجی بده؛ موضوع اصلی، سوژه‌ها و جزئیات درخواستی را تغییر نده."},
+                {"role": "system", "content": "این توضیح تصویر را به یک prompt دقیق انگلیسی و مناسب تولید تصویر تبدیل کن. فقط prompt را خروجی بده. درخواست را به شکل غیرصریح، غیرجنسی و غیرگرافیکی بیان کن؛ اگر بخش نامجاز دارد آن بخش را حذف کن و یک برداشت ایمن و نزدیک به هدف کلی بساز. هرگز برای دور زدن فیلترهای ایمنی تلاش نکن."},
                 {"role": "user", "content": prompt[:5000]},
             ],
             temperature=0.25, max_tokens=300,
@@ -1260,12 +1260,22 @@ def _cloudflare_image(full_prompt: str, width: int, height: int) -> bytes:
     endpoint = f"https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/run/{CLOUDFLARE_IMAGE_MODEL}"
     # FLUX.1 Schnell accepts only prompt and steps. Sending width/height/num_steps
     # causes Cloudflare error 5006 because its input schema rejects extra fields.
-    response = requests.post(endpoint, headers={
+    # Retry only transient network/server failures. A 400 safety rejection is not retried.
+    from requests.adapters import HTTPAdapter
+    from urllib3.util.retry import Retry
+    session = requests.Session()
+    retry = Retry(total=2, connect=2, read=1, backoff_factor=1.0,
+                  status_forcelist=(429, 500, 502, 503, 504),
+                  allowed_methods=frozenset(["POST"]), raise_on_status=False)
+    session.mount("https://", HTTPAdapter(max_retries=retry))
+    response = session.post(endpoint, headers={
         "Authorization": f"Bearer {CLOUDFLARE_API_TOKEN}",
         "Content-Type": "application/json",
-    }, json={"prompt": full_prompt[:2048], "steps": 4}, timeout=(15, 120))
+    }, json={"prompt": full_prompt[:2048], "steps": 4}, timeout=(20, 150))
     if response.status_code != 200:
         detail = response.text[:500]
+        if '"code":8007' in detail or "NSFW content" in detail:
+            raise RuntimeError("سرویس تصویرسازی این درخواست را به‌دلیل تشخیص محتوای نامجاز رد کرد. موضوع را با توصیفی مجاز، غیرصریح و بدون جزئیات حساس بازنویسی کن؛ این خطا با تکرار همان درخواست برطرف نمی‌شود.")
         raise RuntimeError(f"Cloudflare Workers AI خطا داد (HTTP {response.status_code}): {detail}")
     content_type = response.headers.get("content-type", "").lower()
     raw = None
@@ -1349,7 +1359,7 @@ def _gemini_image(prompt: str, reference_image: Any = None) -> bytes:
 
 
 def generate_image(prompt: str, style: str, size: str, negative: str = "", provider: str = "خودکار", variation: str = "", reference_image: Any = None) -> bytes:
-    """Generate/edit using Cloudflare Workers AI; Gemini remains optional for reference edits."""
+    """Generate with automatic provider fallback; never silently discard the final prompt."""
     if not prompt or not prompt.strip():
         raise ValueError("توضیح تصویر خالی است.")
     if style not in IMAGE_STYLES:
@@ -1363,15 +1373,38 @@ def generate_image(prompt: str, style: str, size: str, negative: str = "", provi
         + f"Compose for {size} aspect ratio. Do not include text, letters, logos, watermarks, labels, or captions.")
     if negative.strip():
         full_prompt += " Avoid: " + negative.strip()[:500]
+    st.session_state["last_image_fallback_prompt"] = full_prompt
+
+    # Reference editing requires an image-capable editor; do not pretend text-to-image can edit it.
     if reference_image is not None:
-        if not GEMINI_API_KEY:
-            raise RuntimeError("ویرایش تصویر مرجع به GEMINI_API_KEY نیاز دارد؛ ساخت تصویر عادی با Cloudflare انجام می‌شود.")
-        return _gemini_image(full_prompt, reference_image=reference_image)
+        try:
+            return _gemini_image(full_prompt, reference_image=reference_image)
+        except Exception as exc:
+            raise RuntimeError(f"ویرایش تصویر مرجع انجام نشد. پرامپت آماده و قابل استفاده است:\n\n{full_prompt}\n\nجزئیات خطا: {exc}") from exc
+
+    attempts = []
+    providers = []
     if provider == "Gemini":
-        return _gemini_image(full_prompt)
-    if provider == "Cloudflare Workers AI" or provider == "خودکار":
-        return _cloudflare_image(full_prompt, width, height)
-    raise RuntimeError("موتور تصویرسازی انتخاب‌شده پشتیبانی نمی‌شود.")
+        providers = ["Gemini", "Cloudflare Workers AI"]
+    else:
+        providers = ["Cloudflare Workers AI", "Gemini"]
+    for engine in providers:
+        if engine == "Cloudflare Workers AI" and not (CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN):
+            continue
+        if engine == "Gemini" and not GEMINI_API_KEY:
+            continue
+        try:
+            result = _gemini_image(full_prompt) if engine == "Gemini" else _cloudflare_image(full_prompt, width, height)
+            st.session_state["last_image_engine_used"] = engine
+            return result
+        except Exception as exc:
+            attempts.append(f"{engine}: {str(exc)[:700]}")
+
+    details = "\n".join(attempts) if attempts else "هیچ موتور تصویرسازی پیکربندی‌شده‌ای در دسترس نیست."
+    raise RuntimeError(
+        "تولید خودکار تصویر با همه موتورهای در دسترس ناموفق بود. سهمیه بابت این تلاش ناموفق باید آزاد بماند. "
+        "پرامپت نهایی برای اجرای مجدد آماده است:\n\n" + full_prompt + "\n\nگزارش تلاش‌ها:\n" + details
+    )
 
 
 
@@ -1833,6 +1866,9 @@ def render_sidebar() -> None:
             unsafe_allow_html=True,
         )
         st.markdown(daily_quota_badges_html(), unsafe_allow_html=True)
+        if st.button("کتابخانه من  →", key="vd_sidebar_library_shortcut", use_container_width=True):
+            st.session_state.vd_tab = "کتابخانه"
+            st.rerun()
         if st.button("＋ گفتگوی تازه", use_container_width=True, type="primary", key="vd_new_chat"):
             create_new_chat()
             st.session_state.vd_tab = "چت"
@@ -1931,16 +1967,16 @@ def render_message_actions(index: int, message: dict[str, Any]) -> None:
     content = message.get("content", "")
     cols = st.columns([1, 1, 1, 1, 1, 1], gap="small")
     with cols[0]:
-        if st.button("▢", key=f"copy_{index}", help="نمایش متن برای کپی"):
+        if st.button("⧉", key=f"copy_{index}", help="کپی پاسخ"):
             st.session_state[f"copy_show_{index}"] = not st.session_state.get(f"copy_show_{index}", False)
     with cols[1]:
-        if st.button("👍", key=f"like_{index}", help="پسندیدم"):
+        if st.button("＋", key=f"like_{index}", help="پسندیدم"):
             store_feedback(message, "like", index)
     with cols[2]:
-        if st.button("👎", key=f"dislike_{index}", help="نپسندیدم"):
+        if st.button("−", key=f"dislike_{index}", help="نپسندیدم"):
             store_feedback(message, "dislike", index)
     with cols[3]:
-        if st.button("🔊", key=f"speak_{index}", help="خواندن پاسخ"):
+        if st.button("◖))", key=f"speak_{index}", help="خواندن پاسخ"):
             try:
                 st.audio(make_tts(content, st.session_state.language), format="audio/mp3")
             except Exception as exc:
@@ -1949,7 +1985,7 @@ def render_message_actions(index: int, message: dict[str, Any]) -> None:
         if st.button("↗", key=f"share_{index}", help="آماده‌سازی متن برای اشتراک"):
             st.session_state[f"share_show_{index}"] = not st.session_state.get(f"share_show_{index}", False)
     with cols[5]:
-        if st.button("⋯", key=f"more_{index}", help="عملیات بیشتر"):
+        if st.button("•••", key=f"more_{index}", help="عملیات بیشتر"):
             st.session_state[f"more_show_{index}"] = not st.session_state.get(f"more_show_{index}", False)
     if st.session_state.get(f"copy_show_{index}", False):
         st.code(content, language=None)
@@ -1959,7 +1995,7 @@ def render_message_actions(index: int, message: dict[str, Any]) -> None:
     if st.session_state.get(f"more_show_{index}", False):
         more_left, more_right = st.columns(2)
         with more_left:
-            if st.button("🔖 نشانک‌گذاری", key=f"bookmark_{index}", use_container_width=True):
+            if st.button("نشانک‌گذاری", key=f"bookmark_{index}", use_container_width=True):
                 toggle_bookmark(message)
 
         with more_right:
@@ -2237,16 +2273,36 @@ def render_image_studio() -> None:
                                               variation=variation if count > 1 else "",
                                               reference_image=reference)
                         item = {"data": data, "prompt": prompt.strip(), "style": style,
-                                "provider": provider, "created_at": datetime.now().isoformat(timespec="seconds")}
+                                "provider": st.session_state.get("last_image_engine_used", provider), "created_at": datetime.now().isoformat(timespec="seconds")}
                         st.session_state.image_gallery.insert(0, item)
                         st.session_state.image_gallery = st.session_state.image_gallery[:6]
                         st.session_state.last_image = data
                         st.session_state.last_image_prompt = prompt.strip()
                         save_image_record(prompt, style, size)
+                        # Persist generated output automatically in the signed-in user's private library.
+                        if db_ready():
+                            try:
+                                image_mime = "image/png" if data.startswith(b"\x89PNG\r\n\x1a\n") else "image/jpeg"
+                                save_library_asset(
+                                    f"تصویر تولیدشده {datetime.now().strftime('%Y-%m-%d %H:%M')}",
+                                    "image", data, image_mime, "تصاویر تولیدشده"
+                                )
+                                item["saved_to_library"] = True
+                            except Exception as library_exc:
+                                st.warning(f"تصویر ساخته شد، اما ذخیره خودکار در کتابخانه انجام نشد: {str(library_exc)[:180]}")
                         st.session_state["vd_image_reservation"] = False
                     except Exception as exc:
                         release_daily_image_slot()
-                        show_error(f"ساخت تصویر شماره {number + 1} ناموفق بود", exc)
+                        st.session_state["last_image_fallback_prompt"] = st.session_state.get("last_image_fallback_prompt") or improve_image_prompt(prompt.strip())
+                        show_error(f"ساخت تصویر شماره {number + 1} ناموفق بود؛ سهمیه کسر نشد", exc)
+                        fallback_prompt = st.session_state.get("last_image_fallback_prompt", "")
+                        if fallback_prompt:
+                            st.warning("پرامپت نهایی آماده است؛ می‌توانی آن را کپی کنی یا با موتور دیگری دوباره اجرا کنی.")
+                            st.text_area("پرامپت آماده برای اجرای مجدد", value=fallback_prompt, height=150,
+                                         key=f"image_fallback_prompt_{number}_{int(time.time())}")
+                            st.download_button("⬇️ دریافت پرامپت", data=fallback_prompt,
+                                               file_name="vardast_image_prompt.txt", mime="text/plain",
+                                               key=f"download_image_prompt_{number}_{int(time.time())}")
                 progress.progress(1.0, text="پردازش درخواست پایان یافت")
     gallery = st.session_state.get("image_gallery", [])
 
@@ -2259,14 +2315,8 @@ def render_image_studio() -> None:
                 st.download_button("⬇️ دانلود تصویر", data=item["data"],
                                    file_name=f"vardast_image_{idx + 1}.jpg", mime="image/jpeg",
                                    key=f"download_image_studio_{idx}")
-                if db_ready() and st.button("ذخیره در کتابخانه شخصی", key=f"save_image_library_{idx}", use_container_width=True):
-                    try:
-                        saved = save_library_asset(
-                            item.get("prompt", "تصویر تولیدشده")[:150], "image", item["data"], "image/jpeg", "تصاویر تولیدشده"
-                        )
-                        st.success("تصویر در کتابخانه شخصی ذخیره شد.")
-                    except Exception as exc:
-                        show_error("ذخیره تصویر ناموفق بود", exc)
+                if item.get("saved_to_library"):
+                    st.caption("در کتابخانه شخصی ذخیره شده است.")
     else:
         st.info("هنوز تصویری در گالری این نشست وجود ندارد.")
 
@@ -2918,6 +2968,15 @@ def render_presentation_studio() -> None:
                                                         variation=f"presentation slide {number}; distinct visual composition")
 
                             st.session_state.presentation_images[number] = image_data
+                            if db_ready():
+                                try:
+                                    image_mime = "image/png" if image_data.startswith(b"\x89PNG\r\n\x1a\n") else "image/jpeg"
+                                    save_library_asset(
+                                        f"تصویر اسلاید {number} - {data['slides'][number - 1].get('title', 'ارائه')}",
+                                        "image", image_data, image_mime, "تصاویر تولیدشده"
+                                    )
+                                except Exception as library_exc:
+                                    st.warning(f"تصویر اسلاید ساخته شد، اما در کتابخانه ذخیره نشد: {str(library_exc)[:140]}")
                         except Exception as exc:
                             st.warning(f"تصویر اسلاید {number} ساخته نشد: {str(exc)[:240]}")
                     progress.progress(pos / len(numbers), text=f"{pos} از {len(numbers)} تصویر بررسی شد")
@@ -2939,13 +2998,15 @@ def render_presentation_studio() -> None:
                                safe_filename(data.get("title", "vardast_presentation"), "pptx"),
                                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
                                use_container_width=True, key=f"pres_download_pptx_{revision}")
-            if db_ready() and st.button("ذخیره ارائه در کتابخانه شخصی", key=f"pres_save_library_{revision}", use_container_width=True):
+            auto_save_key = f"vd_ppt_auto_saved_{revision}"
+            if db_ready() and not st.session_state.get(auto_save_key):
                 try:
                     save_library_asset(data.get("title", "ارائه ور دست"), "presentation", pptx_data,
                         "application/vnd.openxmlformats-officedocument.presentationml.presentation", "ارائه‌ها")
-                    st.success("ارائه در کتابخانه شخصی ذخیره شد.")
-                except Exception as exc:
-                    show_error("ذخیره ارائه ناموفق بود", exc)
+                    st.session_state[auto_save_key] = True
+                    st.caption("نسخه پاورپوینت به‌صورت خودکار در کتابخانه شخصی ذخیره شد.")
+                except Exception as library_exc:
+                    st.warning(f"ارائه آماده است، اما ذخیره خودکار در کتابخانه انجام نشد: {str(library_exc)[:180]}")
         except Exception as exc:
             show_error("ساخت PowerPoint ناموفق بود", exc)
     with col2:
@@ -6247,6 +6308,9 @@ def apply_vardast_appearance() -> None:
     .vd-overview-item b,.vd-overview-credit b{display:block;font-size:.79rem;font-weight:600;margin-top:3px;color:#c0cad8;overflow-wrap:anywhere}
     .vd-overview-credit{grid-column:1/-1;background:rgba(105,120,145,.07)}
     div[data-testid="stHorizontalBlock"] button[kind="primary"]{box-shadow:0 3px 12px rgba(72,118,210,.16)}
+    div[data-testid="stChatMessage"] div[data-testid="stHorizontalBlock"] button{min-height:2rem!important;height:2rem!important;
+      padding:0!important;border-radius:10px!important;border:1px solid rgba(135,153,180,.20)!important;
+      background:rgba(110,130,160,.07)!important;font-size:1rem!important;font-weight:600!important;}
 
     @media(max-width:640px){.vd-overview-strip{grid-template-columns:1fr 1fr}.vd-overview-credit{grid-column:1/-1}}
     """ if compact else ""
