@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 Vardast | ور دست
-Streamlit + 1xAi/DeepSeek primary + Groq secondary + Supabase + Pollinations
+Streamlit + 1xAi/DeepSeek primary + Groq secondary + Supabase + Cloudflare Workers AI
 Creator: سید محمد پارسا حسینی
 Run:
     pip install -r requirements.txt
@@ -123,6 +123,10 @@ else:
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_IMAGE_MODEL = os.getenv("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image").strip()
 GEMINI_DOC_MODEL = os.getenv("GEMINI_DOC_MODEL", "gemini-3.8-flash").strip()
+CLOUDFLARE_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
+CLOUDFLARE_API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
+CLOUDFLARE_IMAGE_MODEL = os.getenv("CLOUDFLARE_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell").strip()
+IMAGE_DAILY_USER_LIMIT = max(1, int(os.getenv("IMAGE_DAILY_USER_LIMIT", "2")))
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
 SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "").strip()
 SYSTEM_PROMPT = """
@@ -1231,36 +1235,42 @@ def improve_image_prompt(prompt: str) -> str:
         return prompt
 
 
-@st.cache_data(ttl=3600, show_spinner=False, max_entries=8)
-def _request_generated_image(full_prompt: str, width: int, height: int) -> bytes:
-    """Cache successful image responses to avoid regenerating identical visuals."""
-    encoded = urllib.parse.quote(full_prompt, safe="")
-    url = f"https://image.pollinations.ai/prompt/{encoded}?width={width}&height={height}&nologo=true"
-    last_error = "سرویس تصویرسازی رایگان فعلاً پاسخ معتبر نداد."
-    for attempt in range(1):
+def _cloudflare_image(full_prompt: str, width: int, height: int) -> bytes:
+    """Generate an image through the user's Cloudflare Workers AI account."""
+    if not CLOUDFLARE_ACCOUNT_ID or not CLOUDFLARE_API_TOKEN:
+        raise RuntimeError("متغیرهای CLOUDFLARE_ACCOUNT_ID و CLOUDFLARE_API_TOKEN در Render تنظیم نشده‌اند.")
+    endpoint = f"https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/run/{CLOUDFLARE_IMAGE_MODEL}"
+    response = requests.post(endpoint, headers={
+        "Authorization": f"Bearer {CLOUDFLARE_API_TOKEN}",
+        "Content-Type": "application/json",
+    }, json={"prompt": full_prompt, "width": width, "height": height, "num_steps": 4}, timeout=(15, 120))
+    if response.status_code != 200:
+        detail = response.text[:500]
+        raise RuntimeError(f"Cloudflare Workers AI خطا داد (HTTP {response.status_code}): {detail}")
+    content_type = response.headers.get("content-type", "").lower()
+    raw = None
+    if "image/" in content_type:
+        raw = response.content
+    else:
         try:
-            response = HTTP.get(
-                url, timeout=(7, 42),
-                headers={"User-Agent": "Vardast-ImageStudio/2.1"},
-            )
-            content_type = response.headers.get("content-type", "").lower()
-            if response.status_code == 200 and content_type.startswith("image/") and len(response.content) > 10_000:
-                try:
-                    from PIL import Image
-                    with Image.open(io.BytesIO(response.content)) as generated_image:
-                        generated_image.verify()
-                except Exception as validation_error:
-                    raise RuntimeError("سرویس تصویرسازی داده‌ای با قالب تصویر معتبر برنگرداند.") from validation_error
-                return response.content
-            if response.status_code == 402:
-                last_error = "سرویس Pollinations برای این درخواست HTTP 402 برگرداند؛ احتمالاً سهمیه/دسترسی این endpoint محدود شده است."
-            elif response.status_code == 429:
-                last_error = "سرویس تصویرسازی محدودیت نرخ درخواست اعمال کرده است (HTTP 429)."
-            else:
-                last_error = f"سرویس تصویرسازی پاسخ معتبر نداد (HTTP {response.status_code})."
-        except requests.RequestException as exc:
-            last_error = f"ارتباط با سرویس تصویرسازی ناموفق بود: {str(exc)[:180]}"
-    raise RuntimeError(last_error + " برای جلوگیری از انتظار طولانی، درخواست خودکار تکرار نشد؛ کمی بعد دوباره امتحان کن.")
+            payload = response.json()
+            result = payload.get("result") or {}
+            encoded = result.get("image") or result.get("data")
+            if isinstance(encoded, list):
+                encoded = encoded[0] if encoded else None
+            if encoded:
+                raw = base64.b64decode(encoded)
+        except Exception as exc:
+            raise RuntimeError("پاسخ Cloudflare تصویر معتبر نداشت.") from exc
+    if not raw or len(raw) < 1000:
+        raise RuntimeError("Cloudflare خروجی تصویری معتبر برنگرداند.")
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(raw)) as im:
+            im.verify()
+    except Exception as exc:
+        raise RuntimeError("فایل دریافتی از Cloudflare تصویر سالمی نیست.") from exc
+    return raw
 
 
 def _gemini_client():
@@ -1319,7 +1329,7 @@ def _gemini_image(prompt: str, reference_image: Any = None) -> bytes:
 
 
 def generate_image(prompt: str, style: str, size: str, negative: str = "", provider: str = "خودکار", variation: str = "", reference_image: Any = None) -> bytes:
-    """Generate/edit an image. Gemini is used when configured; public free endpoint is fallback."""
+    """Generate/edit using Cloudflare Workers AI; Gemini remains optional for reference edits."""
     if not prompt or not prompt.strip():
         raise ValueError("توضیح تصویر خالی است.")
     if style not in IMAGE_STYLES:
@@ -1327,28 +1337,47 @@ def generate_image(prompt: str, style: str, size: str, negative: str = "", provi
     translated = improve_image_prompt(prompt.strip())
     dimensions = {"مربع": (1024, 1024), "عمودی": (768, 1024), "افقی": (1024, 768)}
     width, height = dimensions.get(size, dimensions["مربع"])
-    full_prompt = (
-        f"Create a polished visual. Subject: {translated}. "
-        f"Visual style: {IMAGE_STYLES[style]}. Professional art direction, clear focal point, "
-        "balanced composition, refined details, strong visual hierarchy, high quality. "
+    full_prompt = (f"Create a polished visual. Subject: {translated}. Visual style: {IMAGE_STYLES[style]}. "
+        "Professional art direction, clear focal point, balanced composition, refined details, high quality. "
         + (f"Distinct variation direction: {variation}. " if variation else "")
-        + f"Compose for {size} aspect ratio. Do not include text, letters, logos, watermarks, labels, or captions."
-    )
+        + f"Compose for {size} aspect ratio. Do not include text, letters, logos, watermarks, labels, or captions.")
     if negative.strip():
         full_prompt += " Avoid: " + negative.strip()[:500]
-    wants_gemini = provider in ("Gemini", "هوش مصنوعی Gemini", "خودکار", "خودکار (Gemini در صورت فعال بودن)")
-    if wants_gemini and GEMINI_API_KEY:
-        return _gemini_image(full_prompt, reference_image=reference_image)
-    if provider == "Gemini" and not GEMINI_API_KEY:
-        raise RuntimeError("کلید GEMINI_API_KEY در Render تنظیم نشده است. یا حالت رایگان عمومی را انتخاب کن.")
     if reference_image is not None:
-        raise RuntimeError("ویرایش تصویر با تصویر مرجع به Gemini نیاز دارد؛ کلید GEMINI_API_KEY را فعال کن.")
+        if not GEMINI_API_KEY:
+            raise RuntimeError("ویرایش تصویر مرجع به GEMINI_API_KEY نیاز دارد؛ ساخت تصویر عادی با Cloudflare انجام می‌شود.")
+        return _gemini_image(full_prompt, reference_image=reference_image)
+    if provider == "Gemini":
+        return _gemini_image(full_prompt)
+    if provider == "Cloudflare Workers AI" or provider == "خودکار":
+        return _cloudflare_image(full_prompt, width, height)
+    raise RuntimeError("موتور تصویرسازی انتخاب‌شده پشتیبانی نمی‌شود.")
+
+
+
+def reserve_daily_image_slot() -> None:
+    """Atomically reserve one image from the signed-in user's daily allowance."""
+    if not db_ready():
+        raise RuntimeError("برای سهمیه‌بندی روزانه، اتصال Supabase لازم است.")
+    result = supabase.rpc("reserve_image_generation", {"p_daily_limit": IMAGE_DAILY_USER_LIMIT}).execute()
+    data = result.data
+    if isinstance(data, list) and data:
+        data = data[0]
+    if isinstance(data, dict) and data.get("allowed"):
+        st.session_state["vd_image_reservation"] = True
+        st.session_state["vd_image_remaining"] = data.get("remaining")
+        return
+    raise RuntimeError(f"سهمیه روزانه ساخت تصویر تمام شده است. سقف فعلی: {IMAGE_DAILY_USER_LIMIT} تصویر در روز.")
+
+
+def release_daily_image_slot() -> None:
+    """Return a reserved slot when generation fails."""
     try:
-        return _request_generated_image(full_prompt, width, height)
-    except RuntimeError as image_error:
-        if provider in ("خودکار", "خودکار (Gemini در صورت فعال بودن)") and GEMINI_API_KEY and "HTTP 402" in str(image_error):
-            return _gemini_image(full_prompt, reference_image=None)
-        raise
+        if db_ready() and st.session_state.get("vd_image_reservation"):
+            supabase.rpc("release_image_generation").execute()
+    except Exception:
+        pass
+    st.session_state["vd_image_reservation"] = False
 
 
 def save_image_record(prompt: str, style: str, size: str) -> None:
@@ -2092,11 +2121,10 @@ def render_audio_studio() -> None:
 def render_image_studio() -> None:
     st.markdown("## 🎨 استودیوی تصویرسازی ور دست")
     st.caption("ساخت تصویر از توضیح متنی، چند سبک هنری، ویرایش تصویر مرجع در صورت فعال‌بودن Gemini و گالری قابل دانلود.")
-    if GEMINI_API_KEY:
-        st.success(f"موتور Gemini فعال است · مدل: {GEMINI_IMAGE_MODEL}")
-
+    if CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN:
+        st.success(f"موتور Cloudflare Workers AI فعال است · مدل: {CLOUDFLARE_IMAGE_MODEL}")
     else:
-        st.info("موتور رایگان عمومی فعال است. برای کیفیت و ویرایش تصویری مبتنی بر Gemini، کلید GEMINI_API_KEY را در Render اضافه کن؛ استفاده از Gemini ممکن است تابع سهمیه و هزینه حساب Google باشد.")
+        st.warning("برای فعال‌سازی تصویرسازی، Account ID و API Token کلادفلر را در Render تنظیم کن.")
     with st.container(border=True):
         prompt = st.text_area("توضیح دقیق تصویر", key="image_prompt", height=130,
                               placeholder="سوژه، محیط، نور، زاویه دوربین، ترکیب‌بندی و حس تصویر را توضیح بده...")
@@ -2106,7 +2134,9 @@ def render_image_studio() -> None:
             size = st.selectbox("ابعاد تصویر", ["مربع", "عمودی", "افقی"], index=2, key="image_size_select")
         with c2:
             count = st.selectbox("تعداد خروجی", [1, 2, 3], index=0, key="image_count_select")
-            provider_options = ["خودکار", "رایگان عمومی"] + (["Gemini"] if GEMINI_API_KEY else [])
+            provider_options = (["خودکار", "Cloudflare Workers AI"] if CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN else []) + (["Gemini"] if GEMINI_API_KEY else [])
+        if not provider_options:
+            provider_options = ["Cloudflare Workers AI"]
             provider = st.selectbox("موتور تصویرسازی", provider_options, key="image_provider_select")
         with c3:
             negative = st.text_input("موارد ناخواسته", key="image_negative_select", placeholder="تاری، نوشته، لوگو...")
@@ -2120,10 +2150,13 @@ def render_image_studio() -> None:
                 st.warning("توضیح تصویر را بنویس.")
             elif reference is not None and not GEMINI_API_KEY:
                 st.error("برای ویرایش تصویر مرجع باید GEMINI_API_KEY را در Render اضافه کنی.")
+            elif not CLOUDFLARE_API_TOKEN and provider != "Gemini":
+                st.error("تنظیمات Cloudflare در Render کامل نیست.")
             else:
                 progress = st.progress(0.0, text="آماده‌سازی تصویرسازی...")
                 for number in range(int(count)):
                     try:
+                        reserve_daily_image_slot()
                         progress.progress(number / int(count), text=f"در حال ساخت تصویر {number + 1} از {count}...")
                         variation = f"unique composition variation {number + 1}; do not repeat previous framing"
                         data = generate_image(prompt, style, size, negative, provider=provider,
@@ -2136,7 +2169,9 @@ def render_image_studio() -> None:
                         st.session_state.last_image = data
                         st.session_state.last_image_prompt = prompt.strip()
                         save_image_record(prompt, style, size)
+                        st.session_state["vd_image_reservation"] = False
                     except Exception as exc:
+                        release_daily_image_slot()
                         show_error(f"ساخت تصویر شماره {number + 1} ناموفق بود", exc)
                 progress.progress(1.0, text="پردازش درخواست پایان یافت")
     gallery = st.session_state.get("image_gallery", [])
@@ -2785,7 +2820,9 @@ def render_presentation_studio() -> None:
         image_options = [f"اسلاید {i}: {slide.get('title', '')}" for i, slide in enumerate(data["slides"], 1)]
         selected = st.multiselect("اسلایدهایی که تصویر لازم دارند را انتخاب کن", image_options,
                                   key=f"pres_image_selection_{revision}")
-        provider_options = ["خودکار", "رایگان عمومی"] + (["Gemini"] if GEMINI_API_KEY else [])
+        provider_options = (["خودکار", "Cloudflare Workers AI"] if CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN else []) + (["Gemini"] if GEMINI_API_KEY else [])
+        if not provider_options:
+            provider_options = ["Cloudflare Workers AI"]
         image_provider = st.selectbox("موتور تصویرسازی اسلاید", provider_options, key=f"pres_image_provider_{revision}")
         if st.button("✨ ساخت تصاویر انتخاب‌شده", key=f"pres_make_images_{revision}", use_container_width=True):
             if not selected:
