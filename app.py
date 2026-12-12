@@ -274,6 +274,19 @@ background:linear-gradient(145deg,rgba(30,47,76,.96),rgba(17,29,49,.97));box-sha
 .vd-card-icon{font-size:1.35rem;margin-bottom:7px}.vd-organic-card .vd-card-title{font-size:.92rem;font-weight:750}.vd-organic-card .vd-card-desc{font-size:.77rem;line-height:1.55;margin-top:4px}
 .vd-sidebar-brand{display:flex;align-items:center;gap:11px;padding:7px 4px 14px}.vd-sidebar-mark{display:grid;place-items:center;width:39px;height:39px;border-radius:14px 10px 15px 9px;background:linear-gradient(145deg,#4c85d8,#274b82);font-size:1.2rem}
 .vd-sidebar-brand b{display:block;font-size:1.05rem}.vd-sidebar-brand small{display:block;color:#9eafc9;font-size:.7rem;margin-top:1px}
+.vd-quota-wrap{display:grid;grid-template-columns:1fr;gap:7px;margin:2px 0 14px}
+.vd-quota-card{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:14px 10px 15px 11px;
+ background:linear-gradient(115deg,rgba(26,45,73,.98),rgba(17,29,49,.98));border:1px solid rgba(220,169,76,.38);
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.035),0 5px 16px rgba(0,0,0,.12)}
+.vd-quota-icon{width:34px;height:34px;display:grid;place-items:center;flex:0 0 34px;border-radius:11px;
+ background:linear-gradient(145deg,#f1c66c,#bd852d);color:#18263c;font-size:19px;font-weight:900}
+.vd-quota-icon.vd-quota-ppt{background:linear-gradient(145deg,#e9bd67,#a97628)}
+.vd-quota-copy{display:flex;flex-direction:column;gap:1px;flex:1;min-width:0}
+.vd-quota-copy span{font-size:.68rem;color:#c5d2e6;line-height:1.35}
+.vd-quota-copy b{font-size:1.08rem;line-height:1.2;color:#fff;font-weight:800;font-variant-numeric:tabular-nums}
+.vd-quota-copy small{font-size:.68rem;color:#e5c27e;font-weight:600}
+.vd-quota-card em{font-size:.64rem;font-style:normal;color:#e9c77f;border:1px solid rgba(231,190,108,.3);
+ border-radius:999px;padding:3px 7px;background:rgba(205,151,57,.09);white-space:nowrap}
 .vd-sidebar-user{display:flex;align-items:center;gap:8px;padding:9px 11px;margin-bottom:12px;border-radius:12px 18px 12px 16px;background:rgba(255,255,255,.045);font-size:.74rem;color:#c9d6e9;overflow-wrap:anywhere}
 .vd-online-dot{width:7px;height:7px;border-radius:50%;background:#54d7a1;box-shadow:0 0 9px rgba(84,215,161,.7);flex:0 0 7px}.vd-side-label{font-size:.68rem;color:#8298b9;letter-spacing:.08em;margin:8px 4px}
 div[data-testid="stSidebar"] .stButton>button{justify-content:flex-start;text-align:right;border-radius:12px 17px 11px 16px!important;min-height:2.25rem!important;font-size:.82rem!important;background:rgba(255,255,255,.035)!important;border-color:rgba(174,199,235,.08)!important}
@@ -1747,6 +1760,59 @@ def count_words(text: str) -> int:
 
 # 10. SIDEBAR
 # ============================================================
+def _daily_quota_used(table_name: str) -> int | None:
+    """Read today's authenticated user's quota usage; None means DB/schema unavailable."""
+    if not db_ready():
+        return None
+    try:
+        today = datetime.now(timezone.utc).date().isoformat()
+        response = (supabase.table(table_name).select("used")
+                    .eq("user_id", current_user_id()).eq("usage_date", today).limit(1).execute())
+        rows = response.data or []
+        return int(rows[0].get("used", 0)) if rows else 0
+    except Exception:
+        return None
+
+
+def daily_quota_badges_html() -> str:
+    image_used = _daily_quota_used("image_daily_usage")
+    ppt_used = _daily_quota_used("presentation_daily_usage")
+    image_left = max(0, IMAGE_DAILY_USER_LIMIT - image_used) if image_used is not None else None
+    ppt_left = max(0, 1 - ppt_used) if ppt_used is not None else None
+    image_value = str(image_left) if image_left is not None else "—"
+    ppt_value = str(ppt_left) if ppt_left is not None else "—"
+    return (
+        '<div class="vd-quota-wrap">'
+        '<div class="vd-quota-card"><div class="vd-quota-icon">✦</div>'
+        f'<div class="vd-quota-copy"><span>اعتبار تصویر</span><b>{image_value}<small> / {IMAGE_DAILY_USER_LIMIT}</small></b></div>'
+        '<em>روزانه</em></div>'
+        '<div class="vd-quota-card"><div class="vd-quota-icon vd-quota-ppt">▤</div>'
+        f'<div class="vd-quota-copy"><span>اعتبار پاورپوینت</span><b>{ppt_value}<small> / ۱</small></b></div>'
+        '<em>روزانه</em></div></div>'
+    )
+
+
+def reserve_daily_presentation_slot() -> None:
+    if not db_ready():
+        raise RuntimeError("برای سهمیه‌بندی روزانه پاورپوینت، اتصال Supabase لازم است.")
+    result = supabase.rpc("reserve_presentation_generation").execute()
+    data = result.data
+    if isinstance(data, list) and data:
+        data = data[0]
+    if isinstance(data, dict) and data.get("allowed"):
+        st.session_state["vd_presentation_reservation"] = True
+        return
+    raise RuntimeError("سهمیه روزانه ساخت پاورپوینت امروز استفاده شده است.")
+
+def release_daily_presentation_slot() -> None:
+    try:
+        if db_ready() and st.session_state.get("vd_presentation_reservation"):
+            supabase.rpc("release_presentation_generation").execute()
+    except Exception:
+        pass
+    st.session_state["vd_presentation_reservation"] = False
+
+
 def render_sidebar() -> None:
     with st.sidebar:
         st.markdown(
@@ -1759,6 +1825,7 @@ def render_sidebar() -> None:
             f'<span>{current_email()}</span></div>',
             unsafe_allow_html=True,
         )
+        st.markdown(daily_quota_badges_html(), unsafe_allow_html=True)
         if st.button("＋ گفتگوی تازه", use_container_width=True, type="primary", key="vd_new_chat"):
             create_new_chat()
             st.session_state.vd_tab = "چت"
@@ -2135,8 +2202,8 @@ def render_image_studio() -> None:
         with c2:
             count = st.selectbox("تعداد خروجی", [1, 2, 3], index=0, key="image_count_select")
             provider_options = (["خودکار", "Cloudflare Workers AI"] if CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN else []) + (["Gemini"] if GEMINI_API_KEY else [])
-        if not provider_options:
-            provider_options = ["Cloudflare Workers AI"]
+            if not provider_options:
+                provider_options = ["Cloudflare Workers AI"]
             provider = st.selectbox("موتور تصویرسازی", provider_options, key="image_provider_select")
         with c3:
             negative = st.text_input("موارد ناخواسته", key="image_negative_select", placeholder="تاری، نوشته، لوگو...")
@@ -2761,6 +2828,7 @@ def render_presentation_studio() -> None:
             st.warning("برای ساخت ارائه دقیق، دست‌کم ۸۰ نویسه متن لازم است.")
         else:
             try:
+                reserve_daily_presentation_slot()
                 progress = st.progress(0.0, text="آماده‌سازی منبع...")
                 with st.spinner("تحلیل تمام بخش‌های منبع و طراحی ارائه..."):
                     brief = build_full_document_brief(
@@ -2774,8 +2842,10 @@ def render_presentation_studio() -> None:
                 st.session_state.presentation_images = {}
                 st.session_state.presentation_revision = int(st.session_state.get("presentation_revision", 0)) + 1
                 progress.progress(1.0, text="ساختار ارائه آماده شد")
+                st.session_state["vd_presentation_reservation"] = False
                 st.success(f"ارائه شامل {len(data['slides'])} اسلاید ساخته شد.")
             except Exception as exc:
+                release_daily_presentation_slot()
                 show_error("ساخت ارائه ناموفق بود", exc)
     data = st.session_state.get("presentation_data")
     if not data:
