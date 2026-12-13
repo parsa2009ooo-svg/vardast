@@ -128,6 +128,9 @@ GEMINI_DOC_MODEL = os.getenv("GEMINI_DOC_MODEL", "gemini-3.8-flash").strip()
 CLOUDFLARE_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
 CLOUDFLARE_API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
 CLOUDFLARE_IMAGE_MODEL = os.getenv("CLOUDFLARE_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell").strip()
+CLOUDFLARE_EDIT_MODEL = os.getenv("CLOUDFLARE_EDIT_MODEL", "@cf/black-forest-labs/flux-2-klein-9b").strip()
+EXPLORE_BUCKET = os.getenv("VARDAST_EXPLORE_BUCKET", "vardast-explore").strip()
+VARDAST_ADMIN_EMAILS = {x.strip().lower() for x in os.getenv("VARDAST_ADMIN_EMAILS", "").split(",") if x.strip()}
 IMAGE_DAILY_USER_LIMIT = max(1, int(os.getenv("IMAGE_DAILY_USER_LIMIT", "2")))
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
 SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "").strip()
@@ -1303,6 +1306,63 @@ def _cloudflare_image(full_prompt: str, width: int, height: int) -> bytes:
     return raw
 
 
+def _cloudflare_edit_image(full_prompt: str, reference_image: Any, width: int, height: int) -> bytes:
+    """Edit a reference image with Cloudflare FLUX.2 Klein 9B (multipart input)."""
+    if not CLOUDFLARE_ACCOUNT_ID or not CLOUDFLARE_API_TOKEN:
+        raise RuntimeError("برای ویرایش تصویر، تنظیمات Cloudflare در Render کامل نیست.")
+    if not reference_image:
+        raise ValueError("تصویر مرجع انتخاب نشده است.")
+    raw = reference_image.getvalue() if hasattr(reference_image, "getvalue") else bytes(reference_image)
+    if not raw or len(raw) > 15 * 1024 * 1024:
+        raise ValueError("حجم تصویر مرجع باید کمتر از ۱۵ مگابایت باشد.")
+    try:
+        from PIL import Image
+        source = Image.open(io.BytesIO(raw)).convert("RGB")
+        # FLUX.2 Klein reference images must be below 512x512. Preserve aspect ratio.
+        source.thumbnail((511, 511))
+        buf = io.BytesIO()
+        source.save(buf, format="JPEG", quality=88, optimize=True)
+        prepared = buf.getvalue()
+    except Exception as exc:
+        raise RuntimeError("خواندن یا آماده‌سازی تصویر مرجع ناموفق بود.") from exc
+    endpoint = f"https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/run/{CLOUDFLARE_EDIT_MODEL}"
+    files = {"input_image_0": ("reference.jpg", prepared, "image/jpeg")}
+    data = {"prompt": full_prompt[:4000], "width": str(max(256, min(1920, int(width)))),
+            "height": str(max(256, min(1920, int(height))))}
+    response = requests.post(endpoint, headers={"Authorization": f"Bearer {CLOUDFLARE_API_TOKEN}"},
+                             data=data, files=files, timeout=(25, 180))
+    if response.status_code != 200:
+        detail = response.text[:600]
+        if '"code":8007' in detail or "NSFW content" in detail:
+            raise RuntimeError("سرویس تصویرسازی این درخواست را به‌دلیل تشخیص محتوای نامجاز رد کرد. متن درخواست را به شکل مجاز بازنویسی کن.")
+        raise RuntimeError(f"Cloudflare Image Edit خطا داد (HTTP {response.status_code}): {detail}")
+    content_type = response.headers.get("content-type", "").lower()
+    if "image/" in content_type:
+        result = response.content
+    else:
+        try:
+            payload = response.json()
+            result_obj = payload.get("result") or {}
+            encoded = result_obj.get("image") or result_obj.get("data")
+            if isinstance(encoded, list):
+                encoded = encoded[0] if encoded else None
+            if not encoded:
+                raise ValueError("image field missing")
+            result = base64.b64decode(encoded)
+        except Exception as exc:
+            raise RuntimeError("پاسخ مدل ویرایش تصویر معتبر نبود.") from exc
+    if not result or len(result) < 1000:
+        raise RuntimeError("مدل ویرایش تصویر خروجی معتبر برنگرداند.")
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(result)) as image:
+            image.verify()
+    except Exception as exc:
+        raise RuntimeError("فایل خروجی ویرایش تصویر سالم نیست.") from exc
+    st.session_state["last_image_engine_used"] = "Cloudflare FLUX.2 Klein 9B"
+    return result
+
+
 def _gemini_client():
     """Create the optional Google GenAI client only when the user configured a key."""
     if not GEMINI_API_KEY:
@@ -1375,12 +1435,12 @@ def generate_image(prompt: str, style: str, size: str, negative: str = "", provi
         full_prompt += " Avoid: " + negative.strip()[:500]
     st.session_state["last_image_fallback_prompt"] = full_prompt
 
-    # Reference editing requires an image-capable editor; do not pretend text-to-image can edit it.
+    # Reference editing is handled by Cloudflare FLUX.2 Klein; Gemini is not required.
     if reference_image is not None:
         try:
-            return _gemini_image(full_prompt, reference_image=reference_image)
+            return _cloudflare_edit_image(full_prompt, reference_image, width, height)
         except Exception as exc:
-            raise RuntimeError(f"ویرایش تصویر مرجع انجام نشد. پرامپت آماده و قابل استفاده است:\n\n{full_prompt}\n\nجزئیات خطا: {exc}") from exc
+            raise RuntimeError(f"ویرایش تصویر مرجع انجام نشد. پرامپت آماده است:\n\n{full_prompt}\n\nجزئیات خطا: {exc}") from exc
 
     attempts = []
     providers = []
@@ -1454,16 +1514,17 @@ def save_library_asset(title: str, kind: str, raw_bytes: bytes, mime_type: str,
                        category: str = "عمومی") -> Optional[dict[str, Any]]:
     """Store a private user-owned asset in Supabase Storage plus its metadata row."""
     if not db_ready():
-        raise RuntimeError("برای ذخیره دائمی فایل در کتابخانه شخصی، ابتدا وارد حساب کاربری شو.")
+        raise RuntimeError("برای ذخیره دائمی فایل در گنجینه، ابتدا وارد حساب کاربری شو.")
     if not raw_bytes:
         raise ValueError("فایل خالی است.")
     if len(raw_bytes) > MAX_LIBRARY_ASSET_BYTES:
-        raise ValueError("حجم فایل برای کتابخانه شخصی بیش از ۵۰ مگابایت است.")
+        raise ValueError("حجم فایل برای گنجینه بیش از ۵۰ مگابایت است.")
     user_id = str(current_user_id())
     suffix = (mime_type.split("/", 1)[-1].split(";", 1)[0] or "bin").lower()
     suffix = re.sub(r"[^a-z0-9.+-]", "", suffix)[:12] or "bin"
-    safe_title = re.sub(r"[^\w\-. ]+", "_", title or "vardast_asset", flags=re.UNICODE).strip()[:70] or "vardast_asset"
-    object_path = f"{user_id}/{uuid.uuid4().hex}_{safe_title}.{suffix}"
+    # Storage object keys stay ASCII-only. Persian titles remain in Postgres metadata.
+    # This avoids Supabase Storage InvalidKey errors caused by Unicode/spaces in paths.
+    object_path = f"{user_id}/{uuid.uuid4().hex}.{suffix}"
     storage = supabase.storage.from_(USER_LIBRARY_BUCKET)
     storage.upload(object_path, raw_bytes, file_options={"content-type": mime_type, "upsert": "false"})
     try:
@@ -1486,6 +1547,26 @@ def save_library_asset(title: str, kind: str, raw_bytes: bytes, mime_type: str,
         except Exception:
             pass
         raise
+
+
+def auto_save_generated_asset(key: str, title: str, content: Any, mime_type: str = "text/markdown",
+                             kind: str = "document", category: str = "خروجی‌های تولیدشده") -> None:
+    """Persist generated app outputs once per content revision for the signed-in user."""
+    if not db_ready() or content is None:
+        return
+    raw = content if isinstance(content, bytes) else str(content).encode("utf-8")
+    if not raw:
+        return
+    fingerprint = hashlib.sha256(raw).hexdigest()[:16]
+    state_key = f"_vd_auto_saved_{key}_{fingerprint}"
+    if st.session_state.get(state_key):
+        return
+    try:
+        save_library_asset(title, kind, raw, mime_type, category)
+        st.session_state[state_key] = True
+    except Exception as exc:
+        # Do not interrupt the generated output if the archive is temporarily unavailable.
+        st.caption(f"ذخیره خودکار در گنجینه انجام نشد: {str(exc)[:130]}")
 
 
 def load_library_assets() -> list[dict[str, Any]]:
@@ -1527,13 +1608,135 @@ def delete_library_asset(item: dict[str, Any]) -> None:
         raise RuntimeError(f"رکورد حذف شد اما پاک‌کردن فایل از Storage ناموفق بود: {str(exc)[:160]}") from exc
 
 
-def render_personal_library() -> None:
-    st.markdown("### 🗃️ کتابخانه شخصی")
-    st.caption("تصاویر و فایل‌های خروجی در فضای خصوصی حساب شما ذخیره می‌شوند؛ این بخش از منبع دانش جداست.")
+def _explore_public_url(object_path: str) -> str:
+    result = supabase.storage.from_(EXPLORE_BUCKET).get_public_url(object_path)
+    if isinstance(result, dict):
+        return result.get("publicUrl") or result.get("public_url") or result.get("signedURL") or ""
+    return str(result or "")
+
+def publish_library_image(item: dict[str, Any]) -> None:
     if not db_ready():
-        st.info("برای استفاده از کتابخانه شخصی، ابتدا وارد حساب کاربری شو.")
+        raise RuntimeError("ابتدا وارد حساب کاربری شو.")
+    if not str(item.get("mime_type", "")).startswith("image/"):
+        raise ValueError("فقط تصویر را می‌توان در اکسپلور منتشر کرد.")
+    raw = download_library_asset(item)
+    ext = "png" if item.get("mime_type") == "image/png" else "webp" if item.get("mime_type") == "image/webp" else "jpg"
+    object_path = f"{current_user_id()}/{uuid.uuid4().hex}.{ext}"
+    storage = supabase.storage.from_(EXPLORE_BUCKET)
+    storage.upload(object_path, raw, file_options={"content-type": item.get("mime_type", "image/jpeg"), "upsert": "false"})
+    try:
+        result = supabase.table("explore_images").insert({
+            "owner_id": current_user_id(), "title": str(item.get("title") or "اثر تازه")[:180],
+            "prompt": "", "object_path": object_path, "bucket": EXPLORE_BUCKET,
+            "mime_type": item.get("mime_type", "image/jpeg"), "owner_label": "عضو جامعه وردست"
+        }).execute()
+        if not result.data:
+            raise RuntimeError("رکورد تصویر در اکسپلور ثبت نشد.")
+    except Exception:
+        try: storage.remove([object_path])
+        except Exception: pass
+        raise
+
+def _explore_like_state(image_id: str) -> tuple[int, bool]:
+    rows = (supabase.table("explore_image_likes").select("user_id")
+            .eq("image_id", image_id).limit(2000).execute()).data or []
+    uid = str(current_user_id())
+    return len(rows), any(str(x.get("user_id")) == uid for x in rows)
+
+def _toggle_explore_like(image_id: str, liked: bool) -> None:
+    query = supabase.table("explore_image_likes")
+    if liked:
+        query.delete().eq("image_id", image_id).eq("user_id", current_user_id()).execute()
+    else:
+        query.insert({"image_id": image_id, "user_id": current_user_id()}).execute()
+
+def render_explore_page() -> None:
+    st.markdown('<div class="vd-eyebrow">VARDAST COMMUNITY</div><div class="vd-heading">اکسپلور آثار وردست</div>', unsafe_allow_html=True)
+    st.caption("آثار ساخته‌شده و منتشرشده توسط اعضای وردست؛ تصاویر را ببین، پسند کن و دیدگاهت را بنویس.")
+    if not db_ready():
+        st.info("برای دیدن و تعامل با آثار، وارد حساب کاربری شو.")
         return
-    with st.expander("➕ افزودن فایل به کتابخانه شخصی", expanded=False):
+    try:
+        images = (supabase.table("explore_images").select("id,owner_id,title,prompt,object_path,bucket,mime_type,owner_label,created_at")
+                  .order("created_at", desc=True).limit(60).execute()).data or []
+    except Exception as exc:
+        show_error("بارگذاری اکسپلور انجام نشد؛ ابتدا فایل SQL به‌روزرسانی را در Supabase اجرا کن", exc)
+        return
+    if current_email().lower() in VARDAST_ADMIN_EMAILS:
+        try:
+            all_likes = supabase.table("explore_image_likes").select("image_id").limit(5000).execute().data or []
+            st.markdown(f"**پنل مدیر:** {len(images)} اثر منتشرشده · {len(all_likes)} لایک ثبت‌شده")
+            counts: dict[str, int] = {}
+            for row in all_likes: counts[row["image_id"]] = counts.get(row["image_id"], 0) + 1
+            top = sorted(counts.items(), key=lambda x: x[1], reverse=True)[:5]
+            if top:
+                st.caption("بیشترین پسندها: " + " · ".join(f"{next((im.get('title','اثر') for im in images if im['id']==iid),'اثر')}: {n}" for iid,n in top))
+        except Exception as exc:
+            st.warning(f"آمار مدیر در دسترس نیست: {str(exc)[:160]}")
+    if not images:
+        st.info("هنوز اثری منتشر نشده است. از بخش گنجینه می‌توانی یکی از تصاویرت را برای اکسپلور منتشر کنی.")
+        return
+    search = st.text_input("جست‌وجو در آثار", key="vd_explore_search")
+    images = [im for im in images if not search.strip() or search.lower() in (im.get("title", "") + " " + im.get("prompt", "")).lower()]
+    for start in range(0, len(images), 2):
+        cols = st.columns(2, gap="large")
+        for col, im in zip(cols, images[start:start+2]):
+            with col:
+                with st.container(border=True):
+                    url = _explore_public_url(im["object_path"])
+                    if url: st.image(url, use_container_width=True)
+                    st.markdown(f"**{im.get('title') or 'اثر بدون عنوان'}**")
+                    st.caption(f"{im.get('owner_label') or 'عضو جامعه وردست'} · {str(im.get('created_at',''))[:10]}")
+                    if im.get("prompt"): st.caption(str(im["prompt"])[:180])
+                    if st.button("آماده‌سازی دانلود تصویر", key=f"vd_explore_download_prepare_{im['id']}", use_container_width=True):
+                        try:
+                            image_response = HTTP.get(url, timeout=(8, 35))
+                            image_response.raise_for_status()
+                            ext = "png" if str(im.get("mime_type", "")).lower() == "image/png" else "webp" if str(im.get("mime_type", "")).lower() == "image/webp" else "jpg"
+                            st.download_button("↓ دریافت تصویر", image_response.content,
+                                file_name=safe_filename(im.get("title") or "vardast_explore_image", ext),
+                                mime=im.get("mime_type") or "image/jpeg",
+                                key=f"vd_explore_download_ready_{im['id']}", use_container_width=True)
+                        except Exception as download_exc:
+                            show_error("آماده‌سازی دانلود ناموفق بود", download_exc)
+                    try:
+                        count, liked = _explore_like_state(im["id"])
+                        a, b = st.columns([1, 2])
+                        with a:
+                            if st.button(("♥ پسندیده شد" if liked else "♡ پسندیدن"), key=f"vd_explore_like_{im['id']}", use_container_width=True):
+                                _toggle_explore_like(im["id"], liked)
+                                st.rerun()
+                        with b:
+                            st.caption(f"{count} پسند")
+                    except Exception as exc:
+                        st.caption(f"نمایش پسندها ممکن نشد: {str(exc)[:100]}")
+                    try:
+                        comments = (supabase.table("explore_image_comments").select("id,user_id,body,created_at")
+                                    .eq("image_id", im["id"]).order("created_at", desc=False).limit(25).execute()).data or []
+                        with st.expander(f"دیدگاه‌ها ({len(comments)})", expanded=False):
+                            for comment in comments:
+                                st.markdown(f"- {comment.get('body','')}")
+                            with st.form(f"vd_explore_comment_form_{im['id']}", clear_on_submit=True):
+                                body = st.text_input("دیدگاه شما", max_chars=800, key=f"vd_explore_comment_{im['id']}")
+                                if st.form_submit_button("ثبت دیدگاه", use_container_width=True):
+                                    if body.strip():
+                                        supabase.table("explore_image_comments").insert({
+                                            "image_id": im["id"], "user_id": current_user_id(),
+                                            "body": body.strip(), "display_name": "عضو وردست"
+                                        }).execute()
+                                        st.rerun()
+                                    else: st.warning("متن دیدگاه را بنویس.")
+                    except Exception as exc:
+                        st.caption(f"دیدگاه‌ها فعلاً در دسترس نیستند: {str(exc)[:100]}")
+
+
+def render_personal_library() -> None:
+    st.markdown("### گنجینه")
+    st.caption("آرشیو ماندگار آثار و فایل‌های شما؛ خروجی‌های وردست به‌صورت خودکار اینجا نگهداری می‌شوند.")
+    if not db_ready():
+        st.info("برای استفاده از گنجینه، ابتدا وارد حساب کاربری شو.")
+        return
+    with st.expander("➕ افزودن فایل به گنجینه", expanded=False):
         uploaded_asset = st.file_uploader(
             "فایل را انتخاب کن", type=["pdf", "txt", "md", "docx", "pptx", "xlsx", "csv", "png", "jpg", "jpeg", "webp"],
             key="personal_library_upload"
@@ -1544,18 +1747,18 @@ def render_personal_library() -> None:
             try:
                 mime = getattr(uploaded_asset, "type", None) or "application/octet-stream"
                 save_library_asset(asset_title or uploaded_asset.name, "document", uploaded_asset.getvalue(), mime, asset_category)
-                st.success("فایل در کتابخانه شخصی ذخیره شد.")
+                st.success("فایل در گنجینه ذخیره شد.")
                 st.rerun()
             except Exception as exc:
                 show_error("ذخیره فایل ناموفق بود", exc)
     try:
         items = load_library_assets()
     except Exception as exc:
-        show_error("بارگذاری کتابخانه شخصی ناموفق بود", exc)
+        show_error("بارگذاری گنجینه ناموفق بود", exc)
         st.caption(f"نام Bucket موردنیاز: {USER_LIBRARY_BUCKET}")
         return
     if not items:
-        st.info("هنوز فایلی در کتابخانه شخصی ذخیره نشده است. از استودیوی تصویرسازی یا پاورپوینت فایل‌ها را ذخیره کن.")
+        st.info("هنوز فایلی در گنجینه ذخیره نشده است. از استودیوی تصویرسازی یا پاورپوینت فایل‌ها را ذخیره کن.")
         return
     query = st.text_input("جست‌وجو در فایل‌های شخصی", key="personal_library_query")
     filtered = [x for x in items if not query.strip() or query.lower() in str(x.get("title", "")).lower()]
@@ -1563,6 +1766,14 @@ def render_personal_library() -> None:
     for item in filtered:
         with st.expander(f"{ '🖼️' if str(item.get('mime_type','')).startswith('image/') else '📄' } {item.get('title','بدون عنوان')} · {item.get('category','عمومی')}"):
             st.caption(f"نوع: {item.get('kind','فایل')} · حجم: {int(item.get('size_bytes') or 0) / 1024:.1f} KB · {item.get('created_at','')}")
+            if str(item.get("mime_type", "")).startswith("image/"):
+                if st.button("انتشار در اکسپلور", key=f"vd_publish_image_{item['id']}", use_container_width=True):
+                    try:
+                        publish_library_image(item)
+                        st.success("تصویر در اکسپلور وردست منتشر شد.")
+                        st.rerun()
+                    except Exception as exc:
+                        show_error("انتشار تصویر ناموفق بود", exc)
             new_title = st.text_input("نام فایل", value=item.get("title", ""), key=f"personal_library_name_{item['id']}")
             a, b = st.columns(2)
             with a:
@@ -1866,7 +2077,7 @@ def render_sidebar() -> None:
             unsafe_allow_html=True,
         )
         st.markdown(daily_quota_badges_html(), unsafe_allow_html=True)
-        if st.button("کتابخانه من  →", key="vd_sidebar_library_shortcut", use_container_width=True):
+        if st.button("گنجینه  →", key="vd_sidebar_library_shortcut", use_container_width=True):
             st.session_state.vd_tab = "کتابخانه"
             st.rerun()
         if st.button("＋ گفتگوی تازه", use_container_width=True, type="primary", key="vd_new_chat"):
@@ -1876,8 +2087,8 @@ def render_sidebar() -> None:
         st.markdown('<div class="vd-side-label">فضای کاری</div>', unsafe_allow_html=True)
         nav_items = [
             ("⌂", "خانه", "خانه"), ("◌", "گفتگو", "چت"),
-            ("✦", "ساختن", "ساختن"), ("▤", "کتابخانه", "کتابخانه"),
-            ("⌘", "آکادمی", "آکادمی"), ("⚙", "تنظیمات", "تنظیمات"),
+            ("✦", "ساختن", "ساختن"), ("▤", "گنجینه", "کتابخانه"),
+            ("◈", "اکسپلور", "اکسپلور"), ("⌘", "آکادمی", "آکادمی"), ("⚙", "تنظیمات", "تنظیمات"),
         ]
         for symbol, label, target in nav_items:
             active = st.session_state.get("vd_tab", "خانه") == target
@@ -2230,7 +2441,7 @@ def render_audio_studio() -> None:
 
 def render_image_studio() -> None:
     st.markdown("## 🎨 استودیوی تصویرسازی ور دست")
-    st.caption("ساخت تصویر از توضیح متنی، چند سبک هنری، ویرایش تصویر مرجع در صورت فعال‌بودن Gemini و گالری قابل دانلود.")
+    st.caption("ساخت تصویر، ویرایش تصویر مرجع با Cloudflare FLUX.2 و ذخیره خودکار آثار در گنجینه.")
     if CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN:
         st.success(f"موتور Cloudflare Workers AI فعال است · مدل: {CLOUDFLARE_IMAGE_MODEL}")
     else:
@@ -2253,13 +2464,12 @@ def render_image_studio() -> None:
             reference = st.file_uploader("تصویر مرجع برای ویرایش (اختیاری)", type=["png", "jpg", "jpeg", "webp"], key="image_reference_upload")
         if reference is not None:
             st.image(reference.getvalue(), caption="تصویر مرجع", width=260)
-            if not GEMINI_API_KEY:
-                st.warning("ویرایش تصویر مرجع نیازمند فعال‌بودن Gemini است.")
+            st.caption(f"ویرایش مرجع با موتور Cloudflare · {CLOUDFLARE_EDIT_MODEL}")
         if st.button("✨ ساخت تصویر", type="primary", use_container_width=True, key="image_studio_generate"):
             if not prompt.strip():
                 st.warning("توضیح تصویر را بنویس.")
-            elif reference is not None and not GEMINI_API_KEY:
-                st.error("برای ویرایش تصویر مرجع باید GEMINI_API_KEY را در Render اضافه کنی.")
+            elif reference is not None and not (CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN):
+                st.error("برای ویرایش تصویر مرجع، تنظیمات Cloudflare در Render لازم است؛ Gemini اجباری نیست.")
             elif not CLOUDFLARE_API_TOKEN and provider != "Gemini":
                 st.error("تنظیمات Cloudflare در Render کامل نیست.")
             else:
@@ -2312,11 +2522,14 @@ def render_image_studio() -> None:
             with st.container(border=True):
                 st.image(item["data"], caption=f"{item.get('prompt', '')[:110]} · {item.get('style', '')}", use_container_width=True)
                 st.caption(f"موتور: {item.get('provider', 'عمومی')} · {item.get('created_at', 'این نشست')}")
-                st.download_button("⬇️ دانلود تصویر", data=item["data"],
-                                   file_name=f"vardast_image_{idx + 1}.jpg", mime="image/jpeg",
+                image_is_png = item["data"].startswith(b"\x89PNG\r\n\x1a\n")
+                image_ext = "png" if image_is_png else "jpg"
+                image_mime = "image/png" if image_is_png else "image/jpeg"
+                st.download_button("↓ دانلود تصویر", data=item["data"],
+                                   file_name=f"vardast_image_{idx + 1}.{image_ext}", mime=image_mime,
                                    key=f"download_image_studio_{idx}")
                 if item.get("saved_to_library"):
-                    st.caption("در کتابخانه شخصی ذخیره شده است.")
+                    st.caption("در گنجینه ذخیره شده است.")
     else:
         st.info("هنوز تصویری در گالری این نشست وجود ندارد.")
 
@@ -3004,7 +3217,7 @@ def render_presentation_studio() -> None:
                     save_library_asset(data.get("title", "ارائه ور دست"), "presentation", pptx_data,
                         "application/vnd.openxmlformats-officedocument.presentationml.presentation", "ارائه‌ها")
                     st.session_state[auto_save_key] = True
-                    st.caption("نسخه پاورپوینت به‌صورت خودکار در کتابخانه شخصی ذخیره شد.")
+                    st.caption("نسخه پاورپوینت به‌صورت خودکار در گنجینه ذخیره شد.")
                 except Exception as library_exc:
                     st.warning(f"ارائه آماده است، اما ذخیره خودکار در کتابخانه انجام نشد: {str(library_exc)[:180]}")
         except Exception as exc:
@@ -3121,6 +3334,7 @@ def render_file_analysis_center() -> None:
                             with st.spinner("در حال ارسال امن درخواست به Gemini و تحلیل PDF..."):
                                 result = analyze_pdf_with_gemini(raw, uploaded.name, visual_question)
                             st.session_state.file_center_gemini_result = result
+                            auto_save_generated_asset("file_center_gemini", "گزارش تحلیل بصری", result)
                         except Exception as exc:
                             show_error("تحلیل بصری PDF ناموفق بود", exc)
                     if st.session_state.get("file_center_gemini_result"):
@@ -3161,6 +3375,7 @@ def render_file_analysis_center() -> None:
                 except Exception as exc:
                     show_error("بررسی کامل فایل ناموفق بود", exc)
             if st.session_state.get("file_center_review"):
+                auto_save_generated_asset("file_center_review", "گزارش بررسی فایل", st.session_state.get("file_center_review"))
                 with st.container(border=True):
                     st.markdown(st.session_state.file_center_review)
                     st.download_button("⬇️ دانلود گزارش کامل", st.session_state.file_center_review,
@@ -4192,6 +4407,7 @@ def render_advanced_toolbox() -> None:
                 except Exception as exc:
                     show_error("دستیار برنامه‌نویسی ناموفق بود", exc)
         if st.session_state.get("adv_code_result"):
+            auto_save_generated_asset("adv_code", "خروجی برنامه‌نویسی", st.session_state.adv_code_result)
             st.markdown(st.session_state.adv_code_result)
             st.download_button("⬇️ دریافت خروجی برنامه‌نویسی", st.session_state.adv_code_result, "vardast_code_assistant.md", mime="text/markdown", key="adv_code_download", use_container_width=True)
     # 2) Answer evaluator
@@ -4212,6 +4428,7 @@ nپاسخ:\n{answer_text}"
                 except Exception as exc:
                     show_error("ارزیابی ناموفق بود", exc)
         if st.session_state.get("adv_eval_result"):
+            auto_save_generated_asset("adv_eval", "گزارش ارزیابی", st.session_state.adv_eval_result)
             st.markdown(st.session_state.adv_eval_result)
             st.download_button("⬇️ دریافت گزارش ارزیابی", st.session_state.adv_eval_result, "vardast_answer_review.md", mime="text/markdown", key="adv_eval_download")
     # 3) Web research
@@ -4243,6 +4460,7 @@ nپاسخ:\n{answer_text}"
             if item.get("snippet"):
                 st.caption(item["snippet"])
         if st.session_state.get("adv_research_report"):
+            auto_save_generated_asset("adv_research", "گزارش تحقیق", st.session_state.adv_research_report)
             st.markdown("#### گزارش تحقیق")
             st.markdown(st.session_state.adv_research_report)
             st.download_button("⬇️ دریافت گزارش تحقیق", st.session_state.adv_research_report, "vardast_research_report.md", mime="text/markdown", key="adv_research_download")
@@ -4278,6 +4496,7 @@ nپاسخ:\n{answer_text}"
             with st.expander(role):
                 st.markdown(opinion)
         if st.session_state.get("adv_council_final"):
+            auto_save_generated_asset("adv_council", "صورت‌جلسه هوش مصنوعی", st.session_state.adv_council_final)
             st.markdown("### جمع‌بندی شورا")
             st.markdown(st.session_state.adv_council_final)
             st.download_button("⬇️ دریافت صورت‌جلسه", st.session_state.adv_council_final, "vardast_ai_council.md", mime="text/markdown", key="adv_council_download")
@@ -4303,6 +4522,7 @@ nپاسخ:\n{answer_text}"
                 except Exception as exc:
                     show_error("ساخت سایت ناموفق بود", exc)
         if st.session_state.get("adv_site_html"):
+            auto_save_generated_asset("adv_site", "وب‌سایت ساخته‌شده", st.session_state.adv_site_html, "text/html", "website", "وب‌سایت‌ها")
             st.code(st.session_state.adv_site_html[:14000], language="html")
             st.download_button("⬇️ دریافت فایل سایت HTML", st.session_state.adv_site_html, "vardast_website.html", mime="text/html", key="adv_site_download", use_container_width=True)
             st.caption("برای مشاهده، فایل را در مرورگر باز کن. برای انتشار عمومی به دامنه و میزبانی وب نیاز است.")
@@ -4334,6 +4554,7 @@ nپاسخ:\n{answer_text}"
                     show_error("تحلیل فایل ناموفق بود", exc)
 
         if st.session_state.get("adv_file_result"):
+            auto_save_generated_asset("adv_file_review", "گزارش تحلیل فایل", st.session_state.adv_file_result)
             st.markdown(st.session_state.adv_file_result)
             st.download_button("⬇️ دریافت گزارش فایل", st.session_state.adv_file_result, "vardast_file_analysis.md", mime="text/markdown", key="adv_file_download")
     # 7) Safe virtual lab
@@ -4385,6 +4606,7 @@ nپاسخ:\n{answer_text}"
                 except Exception as exc:
                     show_error("طراحی اتوماسیون ناموفق بود", exc)
         if st.session_state.get("adv_auto_result"):
+            auto_save_generated_asset("adv_automation", "طرح اتوماسیون", st.session_state.adv_auto_result)
             st.markdown(st.session_state.adv_auto_result)
             st.download_button("⬇️ دریافت طرح اتوماسیون", st.session_state.adv_auto_result, "vardast_automation_plan.md", mime="text/markdown", key="adv_auto_download")
 
@@ -5535,6 +5757,7 @@ def render_programming_studio() -> None:
                 show_error("استودیوی برنامه‌نویسی", exc)
     result = st.session_state.get("coding_studio_result", "")
     if result:
+        auto_save_generated_asset("coding_studio", "خروجی استودیوی برنامه‌نویسی", result)
         st.markdown("### خروجی دستیار")
         st.markdown(result)
         code = _extract_code_block(result, language)
@@ -5625,6 +5848,7 @@ def render_web_studio() -> None:
                 show_error("ساخت وب‌سایت ناموفق بود", exc)
     html_code = st.session_state.get("web_studio_html", "")
     if html_code:
+        auto_save_generated_asset("web_studio", "وب‌سایت استودیوی وب", html_code, "text/html", "website", "وب‌سایت‌ها")
         st.markdown("### پیش‌نمایش وب‌سایت")
         try:
             components.html(html_code, height=650, scrolling=True)
@@ -5702,6 +5926,7 @@ def render_game_studio() -> None:
                 show_error("ساخت بازی ناموفق بود", exc)
     game_html = st.session_state.get("game_studio_html", "")
     if game_html:
+        auto_save_generated_asset("game_studio", "بازی ساخته‌شده", game_html, "text/html", "website", "پروژه‌ها")
         st.markdown("### پیش‌نمایش و اجرای بازی")
         try:
             components.html(game_html, height=680, scrolling=True)
@@ -5730,7 +5955,7 @@ def render_game_studio() -> None:
 def render_bottom_navigation() -> None:
     """Bottom navigation built from buttons to avoid stale radio widget state."""
     items = [("⌂", "خانه"), ("▤", "چت"), ("＋", "ساختن"),
-             ("▥", "کتابخانه"), ("♧", "آکادمی"), ("⚙", "تنظیمات")]
+             ("▥", "گنجینه"), ("◈", "اکسپلور"), ("♧", "آکادمی"), ("⚙", "تنظیمات")]
     cols = st.columns(len(items), gap="small")
     current = st.session_state.get("vd_tab", "خانه")
     for col, (symbol, target) in zip(cols, items):
@@ -5751,6 +5976,26 @@ def _on_create_select_change() -> None:
         st.session_state.vd_create_tool = chosen
         st.session_state.app_section = chosen
         st.session_state.vd_open_studio_active = True
+def render_vardast_minigame() -> None:
+    """A tiny optional reaction game for the in-app welcome area. It is not a cold-start splash."""
+    with st.expander("چالش کوتاه وردست · شارژ انرژی", expanded=False):
+        game_html = r'''
+        <html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>
+        *{box-sizing:border-box}body{margin:0;font-family:Arial,sans-serif;background:transparent;color:#edf4ff}
+        .panel{border:1px solid rgba(226,184,102,.35);border-radius:18px;padding:14px;background:linear-gradient(135deg,#142743,#0b172a);text-align:center}
+        .orb{margin:10px auto;width:76px;height:76px;border-radius:26px 18px 25px 17px;background:radial-gradient(circle at 35% 30%,#fff0bd,#e2ad4e 48%,#81551e);box-shadow:0 0 25px #dca74c66;display:grid;place-items:center;color:#18253a;font-size:26px;font-weight:bold;cursor:pointer;user-select:none;transition:transform .15s}
+        .orb:active{transform:scale(.9)}.stats{font-size:13px;color:#c5d5eb}.go{background:#d9aa55;border:0;border-radius:12px;padding:9px 16px;color:#17263d;font-weight:bold;cursor:pointer}
+        </style></head><body><div class="panel"><div style="font-weight:700;color:#f0ca7e">هسته انرژی وردست</div><div class="stats">در ۱۰ ثانیه تا می‌توانی روی هسته بزن و امتیاز بگیر.</div><div class="orb" id="orb" role="button" aria-label="هسته انرژی">V</div><div class="stats" id="score">امتیاز: ۰ · زمان: ۱۰</div><button class="go" id="start">شروع چالش</button></div>
+        <script>
+        const orb=document.getElementById('orb'),scoreEl=document.getElementById('score'),start=document.getElementById('start');let score=0,left=10,active=false,timer=null;
+        const fa=n=>String(n).replace(/[0-9]/g,d=>'۰۱۲۳۴۵۶۷۸۹'[+d]);function paint(){scoreEl.textContent='امتیاز: '+fa(score)+' · زمان: '+fa(left)}
+        start.onclick=()=>{clearInterval(timer);score=0;left=10;active=true;start.disabled=true;start.textContent='در حال بازی';paint();timer=setInterval(()=>{left--;paint();if(left<=0){clearInterval(timer);active=false;start.disabled=false;start.textContent='دوباره بازی کن';scoreEl.textContent='پایان! امتیاز تو: '+fa(score)}},1000)};
+        orb.onclick=()=>{if(!active)return;score++;orb.style.transform='scale(1.08) rotate(5deg)';setTimeout(()=>orb.style.transform='',100);paint()};paint();
+        </script></body></html>
+        '''
+        components.html(game_html, height=205, scrolling=False)
+
+
 def render_home_workspace() -> None:
     st.markdown(
         """
@@ -5770,6 +6015,7 @@ def render_home_workspace() -> None:
         """,
         unsafe_allow_html=True,
     )
+    render_vardast_minigame()
     st.markdown("#### با ور دست شروع کن")
     quick_prompt = st.text_input(
         "پیامت را بنویس", key="vd_home_quick_prompt",
@@ -6022,6 +6268,7 @@ def render_prompt_lab() -> None:
             except Exception as exc:
                 show_error("ساخت پرامپت ناموفق بود", exc)
     if st.session_state.get("vd_prompt_result"):
+        auto_save_generated_asset("prompt_lab", "پرامپت مهندسی‌شده", st.session_state.get("vd_prompt_result"))
         st.markdown("#### نتیجه")
         st.markdown(st.session_state.vd_prompt_result)
         st.download_button("⬇️ دریافت پرامپت", st.session_state.vd_prompt_result,
@@ -6059,6 +6306,7 @@ def render_agent_builder() -> None:
             except Exception as exc:
                 show_error("طراحی دستیار ناموفق بود", exc)
     if st.session_state.get("vd_agent_result"):
+        auto_save_generated_asset("agent_builder", "مشخصات دستیار ساخته‌شده", st.session_state.get("vd_agent_result"))
         st.markdown("#### دستورالعمل آماده")
         st.code(st.session_state.vd_agent_result, language="text")
         st.download_button("⬇️ دریافت مشخصات دستیار", st.session_state.vd_agent_result,
@@ -6111,6 +6359,7 @@ def render_multi_agent_workflow() -> None:
         with st.expander("مرحله: " + stage.get("role", "عامل")):
             st.markdown(stage.get("output", ""))
     if st.session_state.get("vd_workflow_result"):
+        auto_save_generated_asset("workflow", "گزارش گردش‌کار", st.session_state.get("vd_workflow_result"))
         st.markdown("#### خروجی یکپارچه")
         st.markdown(st.session_state.vd_workflow_result)
         st.download_button("⬇️ دریافت گزارش گردش‌کار", st.session_state.vd_workflow_result,
@@ -6351,13 +6600,15 @@ def main() -> None:
     if tab=="ساختن":
         render_create_workspace(); return
     if tab=="کتابخانه":
-        st.markdown('<div class="vd-eyebrow">LIBRARY & KNOWLEDGE</div><div class="vd-heading">کتابخانه و منابع دانش</div>',unsafe_allow_html=True)
-        knowledge_tab, personal_tab = st.tabs(["📚 منبع دانش", "🗃️ کتابخانه شخصی"])
+        st.markdown('<div class="vd-eyebrow">ARCHIVE & KNOWLEDGE</div><div class="vd-heading">گنجینه و منبع دانش</div>',unsafe_allow_html=True)
+        knowledge_tab, personal_tab = st.tabs(["منبع دانش", "گنجینه"])
         with knowledge_tab:
             render_knowledge_library()
         with personal_tab:
             render_personal_library()
         return
+    if tab=="اکسپلور":
+        render_explore_page(); return
     if tab=="آکادمی":
 
         st.markdown('<div class="vd-eyebrow">LEARNING SPACE</div><div class="vd-heading">آکادمی ور دست</div>',unsafe_allow_html=True)
