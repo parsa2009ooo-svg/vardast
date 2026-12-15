@@ -85,6 +85,9 @@ MAX_LIBRARY_ASSET_BYTES = 50 * 1024 * 1024
 # Reuse HTTP connections and retry only safe GET requests. This reduces connection
 # setup overhead and makes public image/market/font requests more resilient.
 HTTP = requests.Session()
+HTTP.trust_env = True  # Respect standard proxy environment variables without hard-coding a proxy.
+AI_CONNECT_TIMEOUT = max(2.0, float(os.getenv("AI_CONNECT_TIMEOUT", "15")))
+AI_READ_TIMEOUT = max(10.0, float(os.getenv("AI_READ_TIMEOUT", "90")))
 _http_retry = Retry(
     total=2, connect=2, read=1, backoff_factor=0.6,
     status_forcelist=(429, 500, 502, 503, 504),
@@ -94,7 +97,7 @@ _http_retry = Retry(
 HTTP.mount("https://", HTTPAdapter(max_retries=_http_retry, pool_connections=12, pool_maxsize=12))
 HTTP.mount("http://", HTTPAdapter(max_retries=_http_retry, pool_connections=4, pool_maxsize=4))
 # AI provider configuration:
-# Primary option: 1xAi gateway + DeepSeek (Iran-friendly access route).
+# Primary option: configurable 1xAi gateway + DeepSeek; actual reachability depends on the hosting network.
 # Secondary option: Groq. Change AI_PROVIDER to "groq" in Render to use it.
 AI_PROVIDER = os.getenv("AI_PROVIDER", "1xai").strip().lower()
 
@@ -150,20 +153,19 @@ st.markdown(
     """
 <style>
 
-@import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap');
+/* Local font fallbacks: avoid blocking first paint on external font hosts. */
 :root {
  --vd-bg:#0c1220; --vd-line:rgba(255,255,255,.12);
  --vd-text:#f2f6ff; --vd-muted:#b2bfd4;
  --vd-blue:#315c9b; --vd-blue2:#557fc2; --vd-cyan:#59b9d5;
  --vd-panel:rgba(25,36,58,.92);
 }
-html,body,[class*="css"] {font-family:'Vazirmatn',sans-serif!important;}
+html,body,[class*="css"] {font-family:'Vazirmatn','IRANSans',Tahoma,Arial,sans-serif!important;}
 .stApp {
  color:var(--vd-text)!important;
  background:
    radial-gradient(ellipse at 12% 0%,rgba(55,94,160,.24),transparent 38%),
-   linear-gradient(rgba(8,13,24,.88),rgba(8,13,24,.95)),
-   url("https://upload.wikimedia.org/wikipedia/commons/thumb/6/6f/Persepolis_24.jpg/1200px-Persepolis_24.jpg");
+   linear-gradient(rgba(8,13,24,.88),rgba(8,13,24,.95));
  background-size:cover;background-position:center;background-attachment:fixed;
 }
 .block-container {max-width:1460px;padding-top:1.35rem;padding-bottom:7rem;}
@@ -329,12 +331,12 @@ def get_ai_client(provider: str = AI_PROVIDER) -> Optional[OpenAI]:
         if not ONEXAI_API_KEY:
             return None
         return OpenAI(api_key=ONEXAI_API_KEY, base_url=ONEXAI_BASE_URL,
-                      timeout=(12.0, 75.0), max_retries=2)
+                      timeout=(AI_CONNECT_TIMEOUT, AI_READ_TIMEOUT), max_retries=2)
     if provider == "groq":
         if not GROQ_API_KEY:
             return None
         return OpenAI(api_key=GROQ_API_KEY, base_url="https://api.groq.com/openai/v1",
-                      timeout=(12.0, 75.0), max_retries=2)
+                      timeout=(AI_CONNECT_TIMEOUT, AI_READ_TIMEOUT), max_retries=2)
     return None
 
 
@@ -458,7 +460,7 @@ DEFAULTS = {
     "language": "خودکار", "temperature": 0.7, "max_tokens": 1800,
     "pending_prompt": "", "last_image": None, "last_image_prompt": "",
     "image_gallery": [], "confirm_delete": None, "search_chats": "",
-    "feedback": {}, "chat_loaded": False, "answer_mode": "عادی",
+    "feedback": {}, "chat_loaded": False, "chats_loaded": False, "answer_mode": "عادی",
     "answer_length": "متوسط", "image_style": "واقع‌گرایانه",
     "image_size": "مربع", "negative_prompt": "",
     "image_count": 1, "last_uploaded_text": "",
@@ -474,7 +476,11 @@ DEFAULTS = {
     "vd_tab": "خانه", "vd_create_tool": "استودیوی تصویرسازی",
     "vd_open_studio_active": False, "vd_tasks": [], "vd_plan_result": "",
     "vd_theme": "تیره", "vd_compact_ui": True, "model_choice": "موتور اصلی",
-    "vd_manager_ledger": [], "vd_manager_projects": [], "vd_manager_loaded_user": None,
+     "vd_manager_ledger": [], "vd_manager_projects": [], "vd_manager_loaded_user": None,
+    "vd_profile": None, "vd_profile_checked_user": None,
+    "vd_memory_text": "", "vd_memory_enabled": True,
+    "vd_game_name": "دانش عمومی", "vd_game_round": 0,
+    "vd_game_scores_loaded": False, "vd_game_last_result": None,
 }
 for key, value in DEFAULTS.items():
     if key not in st.session_state:
@@ -547,6 +553,33 @@ def optional_db_call(label: str, fn):
         return None
 
 
+
+def record_token_usage(total_tokens: int, input_tokens: int = 0, output_tokens: int = 0) -> None:
+    """Record provider-reported token usage per authenticated user/day, best-effort."""
+    if not db_ready() or int(total_tokens or 0) <= 0:
+        return
+    try:
+        supabase.rpc("record_vardast_token_usage", {
+            "p_total_tokens": int(total_tokens),
+            "p_input_tokens": int(max(0, input_tokens)),
+            "p_output_tokens": int(max(0, output_tokens)),
+        }).execute()
+    except Exception:
+        # Token analytics must not break the user's actual AI response.
+        pass
+
+def get_today_token_usage() -> dict[str, int]:
+    if not db_ready():
+        return {"total_tokens": 0, "input_tokens": 0, "output_tokens": 0}
+    try:
+        today = datetime.now(timezone.utc).date().isoformat()
+        rows = (supabase.table("token_daily_usage")
+                .select("total_tokens,input_tokens,output_tokens")
+                .eq("user_id", current_user_id()).eq("usage_date", today).limit(1).execute()).data or []
+        return {k: int(rows[0].get(k) or 0) for k in ("total_tokens","input_tokens","output_tokens")} if rows else {"total_tokens":0,"input_tokens":0,"output_tokens":0}
+    except Exception:
+        return {"total_tokens": 0, "input_tokens": 0, "output_tokens": 0}
+
 # ============================================================
 # BROWSER SESSION PERSISTENCE
 # ============================================================
@@ -585,6 +618,159 @@ def clear_persisted_auth() -> None:
             VD_COOKIES.delete("vardast_refresh_token", key="vardast_delete_refresh")
         except Exception:
             pass
+
+# ============================================================
+# USER PROFILE, NICKNAME AND PRIVATE SMART MEMORY
+# ============================================================
+def get_user_profile(force: bool = False) -> dict[str, Any]:
+    if not db_ready():
+        return {}
+    uid = str(current_user_id())
+    cached = st.session_state.get("vd_profile")
+    if not force and st.session_state.get("vd_profile_checked_user") == uid and isinstance(cached, dict):
+        return cached
+    try:
+        rows = (supabase.table("user_profiles").select("user_id,nickname,created_at,updated_at")
+                .eq("user_id", uid).limit(1).execute()).data or []
+        profile = rows[0] if rows else {}
+        st.session_state.vd_profile = profile
+        st.session_state.vd_profile_checked_user = uid
+        return profile
+    except Exception as exc:
+        st.warning("پروفایل بارگذاری نشد؛ مطمئن شو SQL تکمیلی Supabase اجرا شده است.")
+        return cached if isinstance(cached, dict) else {}
+
+def current_nickname() -> str:
+    profile = st.session_state.get("vd_profile") or {}
+    return str(profile.get("nickname") or "").strip()
+
+def save_user_nickname(nickname: str) -> None:
+    clean = re.sub(r"\s+", " ", str(nickname or "")).strip()
+    if not 2 <= len(clean) <= 24:
+        raise ValueError("نام مستعار باید بین ۲ تا ۲۴ نویسه باشد.")
+    if any(ord(ch) < 32 for ch in clean):
+        raise ValueError("نام مستعار شامل نویسه نامعتبر است.")
+    if not db_ready():
+        raise RuntimeError("اتصال حساب کاربری در دسترس نیست.")
+    uid = str(current_user_id())
+    supabase.table("user_profiles").upsert(
+        {"user_id": uid, "nickname": clean, "updated_at": datetime.now(timezone.utc).isoformat()}, on_conflict="user_id"
+    ).execute()
+    st.session_state.vd_profile = {"user_id": uid, "nickname": clean}
+    st.session_state.vd_profile_checked_user = uid
+
+def render_nickname_onboarding() -> None:
+    st.markdown('<div class="vd-auth-shell"><div class="vd-auth-orb">✦</div><div class="vd-auth-title">به ور دست خوش آمدی</div><div class="vd-auth-subtitle">برای نمایش در پروفایل، بازی‌ها و اکسپلور یک نام مستعار انتخاب کن.</div></div>', unsafe_allow_html=True)
+    with st.form("vd_first_nickname_form"):
+        nickname = st.text_input("نام مستعار", max_chars=24, placeholder="مثلاً پارسا")
+        submitted = st.form_submit_button("ثبت نام مستعار و ادامه", type="primary", use_container_width=True)
+    if submitted:
+        try:
+            save_user_nickname(nickname)
+            st.success("نام مستعار ذخیره شد.")
+            st.rerun()
+        except Exception as exc:
+            show_error("ثبت نام مستعار انجام نشد", exc)
+
+def load_smart_memory() -> str:
+    if not db_ready():
+        return ""
+    uid = str(current_user_id())
+    if st.session_state.get("_vd_memory_owner") != uid:
+        st.session_state.vd_memory_text = ""
+        st.session_state.vd_memory_enabled = True
+        st.session_state._vd_memory_owner = uid
+    try:
+        rows = (supabase.table("user_memories").select("memory_text,enabled")
+                .eq("user_id", uid).limit(1).execute()).data or []
+        if rows:
+            st.session_state.vd_memory_enabled = bool(rows[0].get("enabled", True))
+            st.session_state.vd_memory_text = str(rows[0].get("memory_text") or "")
+        else:
+            st.session_state.vd_memory_text = ""
+            st.session_state.vd_memory_enabled = True
+        return st.session_state.vd_memory_text
+    except Exception:
+        return str(st.session_state.get("vd_memory_text") or "")
+
+def save_smart_memory(memory_text: str, enabled: bool = True) -> None:
+    if not db_ready():
+        raise RuntimeError("برای ذخیره حافظه باید وارد حساب کاربری باشی.")
+    clean = str(memory_text or "").strip()[:12000]
+    supabase.table("user_memories").upsert({
+        "user_id": str(current_user_id()), "memory_text": clean,
+        "enabled": bool(enabled), "updated_at": datetime.now(timezone.utc).isoformat()
+    }, on_conflict="user_id").execute()
+    st.session_state.vd_memory_text = clean
+    st.session_state.vd_memory_enabled = bool(enabled)
+
+def maybe_update_smart_memory() -> None:
+    """Refresh opt-in, per-user memory periodically; excludes secrets and sensitive traits."""
+    if not db_ready() or not st.session_state.get("vd_memory_enabled", True):
+        return
+    user_turns = [m for m in st.session_state.get("messages", []) if m.get("role") == "user"]
+    if not user_turns or len(user_turns) % 8 != 0:
+        return
+    stamp = f"{current_user_id()}:{len(user_turns)}"
+    if st.session_state.get("_vd_memory_last_refresh") == stamp:
+        return
+    try:
+        old_memory = load_smart_memory()
+        conversation = "\n".join(
+            f"{m.get('role')}: {str(m.get('content',''))[:900]}"
+            for m in st.session_state.messages[-16:]
+        )
+        prompt = (
+            "از مکالمه زیر فقط ترجیحات و اطلاعات غیرحساس، پایدار و مفید برای شخصی‌سازی پاسخ‌های آینده را استخراج کن. "
+            "رمز، کلید، اطلاعات مالی/سلامتی/هویتی حساس، حدس درباره ویژگی‌های حساس یا جزئیات گذرا را ذخیره نکن. "
+            "اگر مورد مفیدی نیست، متن قبلی را بدون تغییر برگردان. خروجی فقط خلاصه فارسی حداکثر ۱۲۰۰ کلمه باشد.\n"
+            f"حافظه قبلی:\n{old_memory[:6000]}\nمکالمه:\n{conversation}"
+        )
+        updated = advanced_ai(prompt, 0.1, 1400)
+        if updated and updated.strip():
+            save_smart_memory(updated.strip(), True)
+            st.session_state._vd_memory_last_refresh = stamp
+    except Exception:
+        # Memory is an optional enhancement; never fail the main answer because of it.
+        pass
+
+def render_profile_and_memory_settings() -> None:
+    st.subheader("پروفایل و نام مستعار")
+    profile = get_user_profile(force=True)
+    current = str(profile.get("nickname") or "")
+    with st.form("vd_profile_edit_form"):
+        new_nickname = st.text_input("نام مستعار نمایشی", value=current, max_chars=24)
+        save_profile = st.form_submit_button("ذخیره نام مستعار", use_container_width=True)
+    if save_profile:
+        try:
+            save_user_nickname(new_nickname)
+            st.success("نام مستعار به‌روزرسانی شد.")
+            st.rerun()
+        except Exception as exc:
+            show_error("ذخیره پروفایل ناموفق بود", exc)
+    st.divider()
+    st.subheader("حافظه هوشمند اختصاصی")
+    st.caption("حافظه فقط برای همین حساب ذخیره می‌شود. اطلاعات حساس یا رمزها نباید در آن ثبت شوند.")
+    memory = load_smart_memory()
+    enabled = st.checkbox("استفاده از حافظه برای شخصی‌سازی پاسخ‌ها و به‌روزرسانی دوره‌ای", value=bool(st.session_state.get("vd_memory_enabled", True)), key="vd_memory_enabled_toggle")
+    edited = st.text_area("مواردی که ور دست به خاطر می‌سپارد", value=memory, height=180, key="vd_memory_editor")
+    m1, m2 = st.columns(2)
+    with m1:
+        if st.button("ذخیره حافظه", key="vd_memory_save", use_container_width=True):
+            try:
+                save_smart_memory(edited, enabled)
+                st.success("حافظه ذخیره شد.")
+            except Exception as exc:
+                show_error("ذخیره حافظه ناموفق بود", exc)
+    with m2:
+        if st.button("پاک‌کردن حافظه", key="vd_memory_clear", use_container_width=True):
+            try:
+                save_smart_memory("", enabled)
+                st.success("حافظه این حساب پاک شد.")
+                st.rerun()
+            except Exception as exc:
+                show_error("پاک‌کردن حافظه ناموفق بود", exc)
+
 # ============================================================
 # 3. AUTHENTICATION
 # ============================================================
@@ -628,6 +814,7 @@ def auth_screen() -> None:
                     persist_auth_session(result.session)
                     reset_chat_state()
                     st.session_state.chats = []
+                    st.session_state.chats_loaded = False
                     st.session_state.vd_tab = "خانه"
                     safe_rerun()
                 except Exception as exc:
@@ -654,6 +841,8 @@ def auth_screen() -> None:
                         st.session_state.user = result.user
                         st.session_state.access_token = result.session.access_token
                         persist_auth_session(result.session)
+                        st.session_state.chats = []
+                        st.session_state.chats_loaded = False
                         st.session_state.vd_tab = "خانه"
                         safe_rerun()
                     else:
@@ -691,6 +880,7 @@ def load_chats() -> list[dict[str, Any]]:
             .order("updated_at", desc=True).execute()
         )
         st.session_state.chats = response.data or []
+        st.session_state.chats_loaded = True
     except Exception:
         try:
             response = (
@@ -700,9 +890,11 @@ def load_chats() -> list[dict[str, Any]]:
                 .order("created_at", desc=True).execute()
             )
             st.session_state.chats = response.data or []
+            st.session_state.chats_loaded = True
         except Exception as exc:
             show_error("بارگذاری گفتگوها انجام نشد", exc)
             st.session_state.chats = []
+            st.session_state.chats_loaded = True
     return st.session_state.chats
 
 
@@ -791,6 +983,9 @@ def delete_chat(chat_id: str) -> None:
     if not db_ready():
         return
     try:
+        supabase.table("messages").delete().eq("conversation_id", chat_id).eq(
+            "user_id", current_user_id()
+        ).execute()
         supabase.table("conversations").delete().eq("id", chat_id).eq(
             "user_id", current_user_id()
         ).execute()
@@ -842,7 +1037,13 @@ def build_context(extra_text: str = "") -> list[dict[str, Any]]:
         + f"\nلحن پاسخ: {st.session_state.tone}."
         + f"\nزبان پاسخ: {st.session_state.language}."
         + f"\nسبک پاسخ: {mode_instruction()}"
+        + (f"\nنام مستعار کاربر: {current_nickname()}." if current_nickname() else "")
     )
+    memory_text = str(st.session_state.get("vd_memory_text") or "")
+    if not memory_text and db_ready():
+        memory_text = load_smart_memory()
+    if memory_text and st.session_state.get("vd_memory_enabled", True):
+        system_text += "\nحافظه غیرحساس و اختصاصی همین کاربر (فقط در صورت ارتباط استفاده کن):\n" + memory_text[:6000]
     messages = [{"role": "system", "content": system_text}]
     # Keep the newest turns first, within a strict character budget.
     history_budget = 26000
@@ -925,6 +1126,11 @@ def call_claude(prompt: str, temperature: float = 0.4, max_tokens: int = 2400,
         model=ANTHROPIC_MODEL, max_tokens=max(256, min(int(max_tokens), 8192)),
         temperature=max(0.0, min(float(temperature), 1.0)),
         system=system_text or SYSTEM_PROMPT, messages=api_messages[-40:])
+    usage = getattr(response, "usage", None)
+    if usage is not None:
+        input_count = int(getattr(usage, "input_tokens", 0) or 0)
+        output_count = int(getattr(usage, "output_tokens", 0) or 0)
+        record_token_usage(input_count + output_count, input_count, output_count)
     parts = [x.text for x in response.content if getattr(x, "type", "") == "text"]
     return "\n".join(parts).strip() or "کلاد پاسخ متنی برنگرداند."
 
@@ -979,6 +1185,12 @@ def ask_ai(prompt: str, uploaded_image: Any = None, extra_text: str = "") -> str
         messages.append({"role": "user", "content": prompt})
     result = image_client.chat.completions.create(model=model, messages=messages,
         temperature=float(st.session_state.temperature), max_tokens=int(st.session_state.max_tokens))
+    usage = getattr(result, "usage", None)
+    if usage is not None:
+        input_count = int(getattr(usage, "prompt_tokens", 0) or 0)
+        output_count = int(getattr(usage, "completion_tokens", 0) or 0)
+        total_count = int(getattr(usage, "total_tokens", 0) or (input_count + output_count))
+        record_token_usage(total_count, input_count, output_count)
     answer = result.choices[0].message.content
     return answer.strip() if answer else "پاسخی دریافت نشد."
 
@@ -1479,6 +1691,7 @@ def reserve_daily_image_slot() -> None:
     if isinstance(data, dict) and data.get("allowed"):
         st.session_state["vd_image_reservation"] = True
         st.session_state["vd_image_remaining"] = data.get("remaining")
+        _invalidate_daily_quota_cache()
         return
     raise RuntimeError(f"سهمیه روزانه ساخت تصویر تمام شده است. سقف فعلی: {IMAGE_DAILY_USER_LIMIT} تصویر در روز.")
 
@@ -1491,20 +1704,30 @@ def release_daily_image_slot() -> None:
     except Exception:
         pass
     st.session_state["vd_image_reservation"] = False
+    _invalidate_daily_quota_cache()
 
 
 def save_image_record(prompt: str, style: str, size: str) -> None:
     if not db_ready():
         return
-    optional_db_call(
-        "ثبت سابقه تصویر",
-        lambda: supabase.table("image_generations").insert({
-            "user_id": current_user_id(),
-            "prompt": prompt[:3000],
-            "style": style,
-            "size": size,
-        }).execute(),
-    )
+    payload = {
+        "user_id": current_user_id(), "prompt": prompt[:3000],
+        "style": style, "size": size,
+    }
+    try:
+        supabase.table("image_generations").insert(payload).execute()
+    except Exception as exc:
+        message = str(exc).lower()
+        if "pgrst204" in message and "size" in message:
+            try:
+                payload.pop("size", None)
+                supabase.table("image_generations").insert(payload).execute()
+                st.warning("سابقه تصویر بدون ستون size ذخیره شد؛ برای هماهنگی دائمی، مهاجرت SQL را اجرا کن.")
+                return
+            except Exception as retry_exc:
+                show_error("ثبت سابقه تصویر ناموفق بود", retry_exc)
+                return
+        show_error("ثبت سابقه تصویر ناموفق بود", exc)
 
 
 # ============================================================
@@ -1628,7 +1851,7 @@ def publish_library_image(item: dict[str, Any]) -> None:
         result = supabase.table("explore_images").insert({
             "owner_id": current_user_id(), "title": str(item.get("title") or "اثر تازه")[:180],
             "prompt": "", "object_path": object_path, "bucket": EXPLORE_BUCKET,
-            "mime_type": item.get("mime_type", "image/jpeg"), "owner_label": "عضو جامعه وردست"
+            "mime_type": item.get("mime_type", "image/jpeg"), "owner_label": current_nickname() or "عضو جامعه وردست"
         }).execute()
         if not result.data:
             raise RuntimeError("رکورد تصویر در اکسپلور ثبت نشد.")
@@ -1649,6 +1872,20 @@ def _toggle_explore_like(image_id: str, liked: bool) -> None:
         query.delete().eq("image_id", image_id).eq("user_id", current_user_id()).execute()
     else:
         query.insert({"image_id": image_id, "user_id": current_user_id()}).execute()
+
+
+def delete_own_explore_post(image: dict[str, Any]) -> None:
+    if not db_ready() or str(image.get("owner_id")) != str(current_user_id()):
+        raise PermissionError("فقط صاحب اثر می‌تواند آن را حذف کند.")
+    bucket = str(image.get("bucket") or EXPLORE_BUCKET)
+    path = str(image.get("object_path") or "")
+    supabase.table("explore_images").delete().eq("id", image["id"]).eq("owner_id", current_user_id()).execute()
+    if path:
+        try:
+            supabase.storage.from_(bucket).remove([path])
+        except Exception:
+            # The database row is gone; orphaned object cleanup can be retried by an admin.
+            pass
 
 def render_explore_page() -> None:
     st.markdown('<div class="vd-eyebrow">VARDAST COMMUNITY</div><div class="vd-heading">اکسپلور آثار وردست</div>', unsafe_allow_html=True)
@@ -1686,8 +1923,17 @@ def render_explore_page() -> None:
                     url = _explore_public_url(im["object_path"])
                     if url: st.image(url, use_container_width=True)
                     st.markdown(f"**{im.get('title') or 'اثر بدون عنوان'}**")
-                    st.caption(f"{im.get('owner_label') or 'عضو جامعه وردست'} · {str(im.get('created_at',''))[:10]}")
+                    display_owner = current_nickname() if str(im.get("owner_id")) == str(current_user_id()) else (im.get("owner_label") or "عضو جامعه وردست")
+                    st.caption(f"{display_owner} · {str(im.get('created_at',''))[:10]}")
                     if im.get("prompt"): st.caption(str(im["prompt"])[:180])
+                    if str(im.get("owner_id")) == str(current_user_id()):
+                        if st.button("🗑️ حذف اثر منتشرشده", key=f"vd_explore_delete_{im['id']}", use_container_width=True):
+                            try:
+                                delete_own_explore_post(im)
+                                st.success("اثر از اکسپلور حذف شد.")
+                                st.rerun()
+                            except Exception as delete_exc:
+                                show_error("حذف اثر ناموفق بود", delete_exc)
                     if st.button("آماده‌سازی دانلود تصویر", key=f"vd_explore_download_prepare_{im['id']}", use_container_width=True):
                         try:
                             image_response = HTTP.get(url, timeout=(8, 35))
@@ -1715,14 +1961,14 @@ def render_explore_page() -> None:
                                     .eq("image_id", im["id"]).order("created_at", desc=False).limit(25).execute()).data or []
                         with st.expander(f"دیدگاه‌ها ({len(comments)})", expanded=False):
                             for comment in comments:
-                                st.markdown(f"- {comment.get('body','')}")
+                                st.markdown(f"**{comment.get('display_name') or 'عضو وردست'}:** {comment.get('body','')}")
                             with st.form(f"vd_explore_comment_form_{im['id']}", clear_on_submit=True):
                                 body = st.text_input("دیدگاه شما", max_chars=800, key=f"vd_explore_comment_{im['id']}")
                                 if st.form_submit_button("ثبت دیدگاه", use_container_width=True):
                                     if body.strip():
                                         supabase.table("explore_image_comments").insert({
                                             "image_id": im["id"], "user_id": current_user_id(),
-                                            "body": body.strip(), "display_name": "عضو وردست"
+                                            "body": body.strip(), "display_name": current_nickname() or "عضو وردست"
                                         }).execute()
                                         st.rerun()
                                     else: st.warning("متن دیدگاه را بنویس.")
@@ -2012,17 +2258,29 @@ def count_words(text: str) -> int:
 # 10. SIDEBAR
 # ============================================================
 def _daily_quota_used(table_name: str) -> int | None:
-    """Read today's authenticated user's quota usage; None means DB/schema unavailable."""
+    """Read quota usage with a short session-local cache; None means DB/schema unavailable."""
     if not db_ready():
         return None
     try:
         today = datetime.now(timezone.utc).date().isoformat()
+        cache_key = f"_vd_quota:{current_user_id()}:{table_name}:{today}"
+        cached = st.session_state.get(cache_key)
+        if isinstance(cached, dict) and time.time() - float(cached.get("at", 0)) < 30:
+            return int(cached.get("used", 0))
         response = (supabase.table(table_name).select("used")
                     .eq("user_id", current_user_id()).eq("usage_date", today).limit(1).execute())
         rows = response.data or []
-        return int(rows[0].get("used", 0)) if rows else 0
+        used = int(rows[0].get("used", 0)) if rows else 0
+        st.session_state[cache_key] = {"used": used, "at": time.time()}
+        return used
     except Exception:
         return None
+
+def _invalidate_daily_quota_cache() -> None:
+    prefix = f"_vd_quota:{current_user_id()}:"
+    for key in list(st.session_state.keys()):
+        if str(key).startswith(prefix):
+            st.session_state.pop(key, None)
 
 
 def daily_quota_badges_html() -> str:
@@ -2052,6 +2310,7 @@ def reserve_daily_presentation_slot() -> None:
         data = data[0]
     if isinstance(data, dict) and data.get("allowed"):
         st.session_state["vd_presentation_reservation"] = True
+        _invalidate_daily_quota_cache()
         return
     raise RuntimeError("سهمیه روزانه ساخت پاورپوینت امروز استفاده شده است.")
 
@@ -2062,6 +2321,7 @@ def release_daily_presentation_slot() -> None:
     except Exception:
         pass
     st.session_state["vd_presentation_reservation"] = False
+    _invalidate_daily_quota_cache()
 
 
 def render_sidebar() -> None:
@@ -2073,7 +2333,7 @@ def render_sidebar() -> None:
         )
         st.markdown(
             f'<div class="vd-sidebar-user"><span class="vd-online-dot"></span>'
-            f'<span>{current_email()}</span></div>',
+            f'<span>{current_nickname() or current_email()}</span></div>',
             unsafe_allow_html=True,
         )
         st.markdown(daily_quota_badges_html(), unsafe_allow_html=True)
@@ -2088,7 +2348,7 @@ def render_sidebar() -> None:
         nav_items = [
             ("⌂", "خانه", "خانه"), ("◌", "گفتگو", "چت"),
             ("✦", "ساختن", "ساختن"), ("▤", "گنجینه", "کتابخانه"),
-            ("◈", "اکسپلور", "اکسپلور"), ("⌘", "آکادمی", "آکادمی"), ("⚙", "تنظیمات", "تنظیمات"),
+            ("◈", "اکسپلور", "اکسپلور"), ("🎮", "بازی‌ها", "بازی‌ها"), ("⌘", "آکادمی", "آکادمی"), ("⚙", "تنظیمات", "تنظیمات"),
         ]
         for symbol, label, target in nav_items:
             active = st.session_state.get("vd_tab", "خانه") == target
@@ -2100,7 +2360,7 @@ def render_sidebar() -> None:
                 st.rerun()
         with st.expander("گفتگوهای اخیر", expanded=True):
             term = st.text_input("جست‌وجو", key="vd_chat_search", placeholder="عنوان گفتگو...")
-            if not st.session_state.chats:
+            if not st.session_state.get("chats_loaded", False):
                 load_chats()
             visible = [
                 c for c in st.session_state.chats
@@ -2168,6 +2428,8 @@ def render_sidebar() -> None:
                     pass
                 for key, value in DEFAULTS.items():
                     st.session_state[key] = copy.deepcopy(value)
+                for key in ("vd_profile", "vd_profile_checked_user", "vd_memory_text", "_vd_memory_last_refresh", "_vd_memory_owner", "vd_memory_enabled_toggle"):
+                    st.session_state.pop(key, None)
                 st.rerun()
 
 
@@ -3005,17 +3267,26 @@ def build_full_document_brief(source_text: str, progress_callback=None) -> str:
         reduced = []
         for start in range(0, len(reports), 6):
             batch = "\n\n".join(reports[start:start + 6])
-            result = groq.chat.completions.create(
-                model=AI_MODEL,
-                messages=[
-                    {"role": "system", "content": "گزارش‌های بخش‌های متوالی یک سند را در یک خلاصه فشرده ادغام کن. همه موضوعات و نکات متمایز را نگه دار و هیچ موردی را از خودت اضافه نکن."},
-                    {"role": "user", "content": batch[:24000]},
-                ],
-                temperature=0.15,
-                max_tokens=900,
-            )
-            reduced.append((result.choices[0].message.content or "").strip())
-        reports = [x for x in reduced if x]
+            merged = ""
+            for attempt in range(2):
+                try:
+                    result = groq.chat.completions.create(
+                        model=AI_MODEL,
+                        messages=[
+                            {"role": "system", "content": "گزارش‌های بخش‌های متوالی یک سند را در یک خلاصه فشرده ادغام کن. همه موضوعات و نکات متمایز را نگه دار و هیچ موردی را از خودت اضافه نکن. خروجی خالی نباشد."},
+                            {"role": "user", "content": batch[:24000]},
+                        ],
+                        temperature=0.1 if attempt else 0.15,
+                        max_tokens=1200,
+                    )
+                    merged = (result.choices[0].message.content or "").strip()
+                    if merged:
+                        break
+                except Exception:
+                    continue
+            # Preserve the complete batch if both AI attempts fail or return blank.
+            reduced.append(merged if merged else batch)
+        reports = reduced
     return "\n\n".join(reports)
 def render_presentation_studio() -> None:
     st.markdown("## 📽️ استودیوی حرفه‌ای ارائه ور دست")
@@ -3200,6 +3471,32 @@ def render_presentation_studio() -> None:
                     if st.button("حذف تصویر این اسلاید", key=f"pres_remove_image_{revision}_{number}"):
                         st.session_state.presentation_images.pop(number, None)
                         st.rerun()
+        st.markdown("#### افزودن تصویر دلخواه به اسلاید")
+        custom_slide_image = st.file_uploader(
+            "تصویر PNG یا JPG را انتخاب کن (حداکثر ۱۵ مگابایت)",
+            type=["png", "jpg", "jpeg"], key=f"pres_custom_image_{revision}"
+        )
+        custom_image_target = st.selectbox(
+            "اسلاید مقصد تصویر", range(1, len(data.get("slides", [])) + 1),
+            format_func=lambda n: f"اسلاید {n}: {data['slides'][n-1].get('title','')}",
+            key=f"pres_custom_image_target_{revision}"
+        )
+        if custom_slide_image is not None:
+            custom_raw = custom_slide_image.getvalue()
+            if len(custom_raw) > 15 * 1024 * 1024:
+                st.error("حجم تصویر بیش از ۱۵ مگابایت است.")
+            else:
+                try:
+                    from PIL import Image
+                    check_image = Image.open(io.BytesIO(custom_raw))
+                    check_image.verify()
+                    st.image(custom_raw, caption="پیش‌نمایش تصویر انتخاب‌شده", use_container_width=True)
+                    if st.button("قرار دادن تصویر در اسلاید انتخاب‌شده", key=f"pres_custom_image_apply_{revision}", use_container_width=True):
+                        st.session_state.presentation_images[int(custom_image_target)] = custom_raw
+                        st.success("تصویر به اسلاید انتخاب‌شده اختصاص یافت و در خروجی PPTX قرار می‌گیرد.")
+                        st.rerun()
+                except Exception as image_exc:
+                    st.error(f"فایل تصویر معتبر نیست: {str(image_exc)[:160]}")
     st.markdown("### 📦 خروجی نهایی")
     col1, col2, col3 = st.columns(3)
     with col1:
@@ -3505,6 +3802,7 @@ def handle_user_prompt(prompt: str, uploaded: Any = None, extra_text: str = "") 
             st.markdown(answer)
             assistant_id = save_message("assistant", answer)
             st.session_state.messages.append({"role": "assistant", "content": answer, "id": assistant_id})
+            maybe_update_smart_memory()
         except Exception as exc:
             thinking.empty()
             msg = str(exc).lower()
@@ -4034,6 +4332,11 @@ def advanced_ai(prompt: str, temperature: float = 0.25, max_tokens: int = 2600) 
         messages=[{"role": "system", "content": system},
                   {"role": "user", "content": prompt[:24000]}],
         temperature=temperature, max_tokens=max_tokens)
+    usage = getattr(result, "usage", None)
+    if usage is not None:
+        input_count = int(getattr(usage, "prompt_tokens", 0) or 0)
+        output_count = int(getattr(usage, "completion_tokens", 0) or 0)
+        record_token_usage(int(getattr(usage, "total_tokens", 0) or input_count + output_count), input_count, output_count)
     return (result.choices[0].message.content or "").strip()
 
 
@@ -4200,21 +4503,26 @@ def _cached_academy_chunk_review(chunk: str, model_name: str) -> str:
 
 @st.cache_data(ttl=86400, show_spinner=False, max_entries=240)
 def _cached_presentation_chunk_brief(chunk: str, model_name: str) -> str:
-    """Cache presentation summaries per source chunk to avoid repeated API calls."""
+    """Summarize a source chunk; retry blank/transient failures, then preserve source text."""
     if groq is None:
-        raise RuntimeError("اتصال موتور هوش مصنوعی در Render تنظیم نشده است؛ کلید API و AI_PROVIDER را بررسی کن.")
-    result = groq.chat.completions.create(
-        model=model_name,
-        messages=[
-            {"role": "system", "content": "این بخش از سند را برای ساخت ارائه خلاصه کن. مفاهیم، ترتیب، داده‌ها، مثال‌ها و اصطلاحات مهم را حفظ کن. فقط از همین بخش استفاده کن و چیزی نساز."},
-            {"role": "user", "content": chunk},
-        ],
-        temperature=0.15, max_tokens=650,
-    )
-    value = (result.choices[0].message.content or "").strip()
-    if not value:
-        raise RuntimeError("خلاصه یکی از بخش‌های سند خالی است.")
-    return value
+        return str(chunk or "")
+    for attempt in range(2):
+        try:
+            result = groq.chat.completions.create(
+                model=model_name,
+                messages=[
+                    {"role": "system", "content": "این بخش از سند را برای ساخت ارائه خلاصه کن. مفاهیم، ترتیب، داده‌ها، مثال‌ها و اصطلاحات مهم را حفظ کن. فقط از همین بخش استفاده کن و چیزی نساز. خروجی خالی نباشد."},
+                    {"role": "user", "content": chunk},
+                ],
+                temperature=0.1 if attempt else 0.15, max_tokens=900,
+            )
+            value = (result.choices[0].message.content or "").strip()
+            if value:
+                return value
+        except Exception:
+            continue
+    # Do not silently discard any source chunk when the provider is unavailable.
+    return str(chunk or "")
 
 
 def academy_full_document_review(source_text: str, progress_callback=None) -> str:
@@ -5661,6 +5969,11 @@ def render_app_settings() -> None:
     fallback_label = "Groq" if AI_PROVIDER == "1xai" else "1xAI"
     fallback_ready = bool(_secondary_ai_client)
     st.caption(f"موتور اصلی: {AI_PROVIDER_LABEL} · موتور پشتیبان: {fallback_label} ({'آماده' if fallback_ready else 'کلید تنظیم نشده'}) · مدل متن: {AI_MODEL} · مدل تصویر Gemini: {GEMINI_IMAGE_MODEL} · مدل تحلیل سند: {GEMINI_DOC_MODEL}. کلیدها فقط از Environment Variables خوانده می‌شوند؛ مقدار محرمانه آن‌ها نمایش داده نمی‌شود.")
+    st.subheader("مصرف توکن امروز")
+    token_usage = get_today_token_usage()
+    st.caption("این ارقام از فیلد usage ارائه‌دهنده خوانده می‌شوند؛ اگر سرویس مقدار مصرف را برنگرداند، آن درخواست در این آمار ثبت نمی‌شود.")
+    st.metric("مجموع توکن ثبت‌شده امروز", f"{token_usage['total_tokens']:,}")
+    st.caption(f"ورودی: {token_usage['input_tokens']:,} · خروجی: {token_usage['output_tokens']:,}")
     st.subheader("وضعیت نشست فعلی")
     metrics = [
         {"مورد": "تعداد پیام‌های گفتگوی باز", "مقدار": len(st.session_state.get("messages", []))},
@@ -5949,13 +6262,268 @@ def render_game_studio() -> None:
 
 
 
+
+# ============================================================
+# 10-GAME ARCADE + PER-USER LEADERBOARD
+# ============================================================
+GAME_DEFINITIONS = {
+    "دانش عمومی": "پرسش چندگزینه‌ای دانشی",
+    "حدس عدد": "عدد پنهان را در کمترین تلاش پیدا کن",
+    "حافظه کارت‌ها": "جفت کارت‌های یکسان را پیدا کن",
+    "واژه‌یاب": "حروف به‌هم‌ریخته را مرتب کن",
+    "چالش ریاضی": "محاسبه سریع و دقیق",
+    "چیستان": "معمای منطقی را حل کن",
+    "الگویابی": "عضو بعدی الگو را حدس بزن",
+    "دوز": "در برابر رایانه بازی کن",
+    "واکنش سریع": "به محض آماده‌شدن روی دکمه بزن",
+    "جغرافیا": "کشورها و پایتخت‌ها را بشناس",
+}
+GAME_QUESTIONS = {
+    "دانش عمومی": [
+        ("بزرگ‌ترین سیاره منظومه شمسی کدام است؟", ["مریخ","مشتری","زهره","عطارد"], 1),
+        ("عنصر با نماد O چیست؟", ["طلا","اکسیژن","آهن","کربن"], 1),
+        ("نویسنده شاهنامه کیست؟", ["حافظ","سعدی","فردوسی","مولوی"], 2),
+    ],
+    "جغرافیا": [
+        ("پایتخت ژاپن کدام است؟", ["سئول","توکیو","پکن","بانکوک"], 1),
+        ("کشور پرو در کدام قاره است؟", ["آسیا","آفریقا","آمریکای جنوبی","اروپا"], 2),
+        ("پایتخت استرالیا کدام است؟", ["سیدنی","ملبورن","کانبرا","پرت"], 2),
+    ],
+    "چیستان": [
+        ("چه چیزی هرچه بیشتر از آن برداری، بزرگ‌تر می‌شود؟", ["سوراخ","سنگ","سایه","زمان"], 0),
+        ("چه چیزی کلید دارد اما قفل باز نمی‌کند؟", ["در","پیانو","صندوق","چراغ"], 1),
+        ("چه چیزی همیشه جلو می‌رود و عقب نمی‌آید؟", ["باد","زمان","رودخانه","ابر"], 1),
+    ],
+}
+WORD_PUZZLES = [("ر ا ی ا ن ه", "رایانه"), ("ک ت ا ب", "کتاب"), ("م ا د ر", "مادر"), ("د ر خ ت", "درخت")]
+def _record_game_score(game_name: str, score: int, details: str = "") -> None:
+    if not db_ready():
+        st.warning("برای ثبت رکورد و جدول رتبه‌بندی باید وارد حساب شوی.")
+        return
+    try:
+        supabase.table("user_game_scores").insert({
+            "user_id": str(current_user_id()), "game_key": game_name,
+            "score": int(max(0, score)), "details": str(details)[:240],
+            "display_name": current_nickname() or "بازیکن"
+        }).execute()
+        st.session_state.vd_game_last_result = {"game": game_name, "score": int(score)}
+        st.success(f"رکورد ثبت شد: {score} امتیاز")
+    except Exception as exc:
+        show_error("ثبت رکورد ناموفق بود؛ SQL جدول بازی‌ها را اجرا کن", exc)
+
+def render_games_arcade() -> None:
+    st.markdown('<div class="vd-eyebrow">VARDAST ARCADE</div><div class="vd-heading">بازی‌های ور دست</div>', unsafe_allow_html=True)
+    st.caption("۱۰ بازی کوتاه با سبک‌های متفاوت؛ امتیازها با نام مستعار در جدول رتبه‌بندی ذخیره می‌شوند.")
+    if not db_ready():
+        st.info("برای ثبت رکورد و رتبه‌بندی، ابتدا وارد حساب شو.")
+    game = st.selectbox("انتخاب بازی", list(GAME_DEFINITIONS), key="vd_game_name")
+    st.caption(GAME_DEFINITIONS[game])
+    key = "vd_arcade_" + hashlib.sha1(game.encode()).hexdigest()[:10]
+    state = st.session_state.setdefault(key, {})
+    if game in ("دانش عمومی", "جغرافیا", "چیستان"):
+        qs = GAME_QUESTIONS.get(game, GAME_QUESTIONS["دانش عمومی"])
+        idx = int(state.get("idx", 0)) % len(qs)
+        q, options, answer = qs[idx]
+        st.markdown(f"### {q}")
+        choice = st.radio("پاسخ", options, key=key+"_choice", index=None)
+        if st.button("ثبت پاسخ", key=key+"_submit", type="primary"):
+            if choice is None:
+                st.warning("یک گزینه انتخاب کن.")
+            elif options.index(choice) == answer:
+                score = 100 + int(state.get("score", 0))
+                state.update(score=score, idx=idx+1)
+                st.success("درست بود! ۱۰۰ امتیاز گرفتی.")
+                if idx+1 >= len(qs):
+                    _record_game_score(game, score, "پایان دور")
+                    state.update(idx=0, score=0)
+                st.rerun()
+            else:
+                st.error("این پاسخ درست نیست. پاسخ درست: " + options[answer])
+                state.update(idx=idx+1)
+                if idx+1 >= len(qs):
+                    _record_game_score(game, int(state.get("score",0)), "پایان دور")
+                    state.update(idx=0, score=0)
+                st.rerun()
+        st.metric("امتیاز این دور", int(state.get("score", 0)))
+    elif game == "حدس عدد":
+        if "target" not in state:
+            state.update(target=__import__("secrets").randint(1, 30), tries=0, done=False)
+        guess = st.number_input("یک عدد بین ۱ تا ۳۰", 1, 30, 15, key=key+"_guess")
+        if st.button("حدس بزن", key=key+"_guess_btn", disabled=bool(state.get("done"))):
+            state["tries"] += 1
+            if int(guess) == state["target"]:
+                score = max(10, 120 - 10*(state["tries"]-1))
+                st.success(f"آفرین! در {state['tries']} تلاش پیدا کردی.")
+                _record_game_score(game, score, f"تلاش: {state['tries']}")
+                state["done"] = True
+            elif int(guess) < state["target"]:
+                st.info("عدد پنهان بزرگ‌تر است.")
+            else:
+                st.info("عدد پنهان کوچک‌تر است.")
+        if st.button("شروع دور تازه", key=key+"_reset"):
+            state.update(target=__import__("secrets").randint(1,30), tries=0, done=False)
+            st.rerun()
+        st.caption(f"تعداد تلاش: {state['tries']}")
+    elif game == "حافظه کارت‌ها":
+        symbols = ["🍎","🚀","🎈","⭐","🎵","🌙"]
+        if "deck" not in state:
+            import random
+            deck = symbols * 2
+            random.shuffle(deck)
+            state.update(deck=deck, opened=[], matched=[], moves=0, finished=False)
+        cols = st.columns(4)
+        for i, symbol in enumerate(state["deck"]):
+            with cols[i % 4]:
+                shown = i in state["opened"] or i in state["matched"]
+                if st.button(symbol if shown else "؟", key=f"{key}_card_{i}", use_container_width=True, disabled=shown or state["finished"]):
+                    if len(state["opened"]) < 2:
+                        state["opened"].append(i)
+                        if len(state["opened"]) == 2:
+                            a,b=state["opened"]
+                            state["moves"] += 1
+                            if state["deck"][a] == state["deck"][b]:
+                                state["matched"].extend([a,b])
+                                state["opened"]=[]
+                            else:
+                                state["mismatch"] = True
+                            if len(state["matched"]) == len(state["deck"]):
+                                state["finished"]=True
+                                _record_game_score(game, max(20, 200-state["moves"]*10), f"حرکت: {state['moves']}")
+                        st.rerun()
+        if state.get("mismatch"):
+            st.warning("این دو کارت یکسان نیستند. بعد از دیدنشان، برای ادامه بزن.")
+            if st.button("ادامه بازی", key=key+"_mismatch_continue"):
+                state["opened"]=[]
+                state["mismatch"]=False
+                st.rerun()
+        st.caption(f"حرکت‌ها: {state['moves']} · جفت‌های پیدا شده: {len(state['matched'])//2} از ۶")
+        if st.button("چیدمان تازه", key=key+"_new"):
+            del st.session_state[key]
+            st.rerun()
+    elif game == "واژه‌یاب":
+        import random
+        if "word_idx" not in state: state.update(word_idx=0, score=0)
+        scrambled, answer = WORD_PUZZLES[state["word_idx"] % len(WORD_PUZZLES)]
+        st.markdown(f"### حروف را مرتب کن: `{scrambled}`")
+        guess = st.text_input("واژه", key=key+"_word")
+        if st.button("بررسی واژه", key=key+"_word_btn"):
+            if re.sub(r"\s+","",guess).lower() == re.sub(r"\s+","",answer).lower():
+                state["score"] += 50
+                st.success("درست است!")
+            else: st.error("هنوز درست نیست؛ دوباره تلاش کن.")
+            state["word_idx"] += 1
+            if state["word_idx"] % len(WORD_PUZZLES) == 0:
+                _record_game_score(game, state["score"], "واژه‌یابی")
+                state["score"] = 0
+            st.rerun()
+        st.metric("امتیاز", state["score"])
+    elif game == "چالش ریاضی":
+        import random
+        if "math_a" not in state: state.update(math_a=random.randint(3,18), math_b=random.randint(2,12), score=0, rounds=0)
+        a,b=state["math_a"],state["math_b"]
+        st.markdown(f"### {a} × {b} = ؟")
+        ans=st.number_input("پاسخ",0,500,0,key=key+"_math")
+        if st.button("ثبت جواب",key=key+"_math_btn"):
+            if ans==a*b: state["score"]+=40; st.success("آفرین!")
+            else: st.error(f"پاسخ درست {a*b} بود.")
+            state["rounds"]+=1; state["math_a"]=random.randint(3,18); state["math_b"]=random.randint(2,12)
+            if state["rounds"]>=5:
+                _record_game_score(game,state["score"],"۵ پرسش")
+                state.update(score=0,rounds=0)
+            st.rerun()
+        st.metric("امتیاز",state["score"])
+    elif game == "الگویابی":
+        patterns=[("۲، ۴، ۶، ۸، ؟","۱۰"),("۱، ۱، ۲، ۳، ۵، ؟","۸"),("۳، ۶، ۱۲، ۲۴، ؟","۴۸")]
+        idx=int(state.get("idx",0))%len(patterns); seq,answer=patterns[idx]
+        st.markdown(f"### عضو بعدی الگو: {seq}")
+        val=st.text_input("عدد بعدی",key=key+"_pattern")
+        if st.button("بررسی",key=key+"_pattern_btn"):
+            if val.strip().translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹","0123456789"))==answer:
+                state["score"]=int(state.get("score",0))+60; st.success("درست!")
+            else: st.error("پاسخ درست: "+answer)
+            state["idx"]=idx+1
+            if idx+1==len(patterns):
+                _record_game_score(game,state["score"],"حل الگو")
+                state.update(idx=0,score=0)
+            st.rerun()
+        st.metric("امتیاز",int(state.get("score",0)))
+    elif game == "دوز":
+        board=state.setdefault("board",[""]*9)
+        turn=state.setdefault("turn","X")
+        winner=state.get("winner","")
+        def winner_of(b):
+            lines=((0,1,2),(3,4,5),(6,7,8),(0,3,6),(1,4,7),(2,5,8),(0,4,8),(2,4,6))
+            return next((b[a] for a,c,d in lines if b[a] and b[a]==b[c]==b[d]),"")
+        cols=st.columns(3)
+        for i in range(9):
+            with cols[i%3]:
+                if st.button(board[i] or "　",key=f"{key}_tic_{i}",use_container_width=True,disabled=bool(winner or board[i])):
+                    board[i]="X"
+                    if not winner_of(board) and "" in board:
+                        avail=[j for j,x in enumerate(board) if not x]
+                        # Deterministic blocking/winning preference.
+                        move=avail[0]
+                        for j in avail:
+                            trial=board.copy(); trial[j]="O"
+                            if winner_of(trial)=="O": move=j; break
+                        for j in avail:
+                            trial=board.copy(); trial[j]="X"
+                            if winner_of(trial)=="X": move=j; break
+                        board[move]="O"
+                    winner=winner_of(board)
+                    if winner:
+                        state["winner"]=winner
+                        if winner=="X": _record_game_score(game,100,"پیروزی در دوز")
+                    elif "" not in board:
+                        state["winner"]="draw"
+                    st.rerun()
+        if state.get("winner"): st.info("نتیجه: "+("بردی!" if state["winner"]=="X" else "مساوی" if state["winner"]=="draw" else "رایانه برنده شد."))
+        if st.button("شروع دوباره",key=key+"_tic_reset"):
+            state.clear(); st.rerun()
+    elif game == "واکنش سریع":
+        if "ready_at" not in state: state.update(phase="idle",ready_at=0)
+        if state["phase"]=="idle":
+            if st.button("آماده‌ام",key=key+"_ready"):
+                state["phase"]="wait"; state["ready_at"]=time.time()+__import__("secrets").randbelow(4)+1
+                st.info("منتظر علامت سبز بمان...")
+        elif state["phase"]=="wait":
+            if time.time() >= state["ready_at"]:
+                state["phase"]="go"; state["started"]=time.time(); st.rerun()
+            else:
+                st.info("هنوز نه! کمی صبر کن و دوباره صفحه را تازه کن یا دکمه بررسی را بزن.")
+                if st.button("بررسی زمان",key=key+"_check"):
+                    if time.time()>=state["ready_at"]:
+                        state["phase"]="go"; state["started"]=time.time()
+                    else: st.warning("هنوز آماده نشده!")
+                    st.rerun()
+        else:
+            st.success("حالا بزن!")
+            if st.button("زدم!",key=key+"_hit"):
+                elapsed=max(0.001,time.time()-state["started"])
+                score=max(1,int(500- elapsed*250))
+                st.metric("زمان واکنش",f"{elapsed:.3f} ثانیه")
+                _record_game_score(game,score,f"{elapsed:.3f}s")
+                state.clear(); state.update(phase="idle",ready_at=0)
+    # Best-effort leaderboard: never blocks playing when SQL has not been applied.
+    with st.expander("🏆 جدول رتبه‌بندی", expanded=False):
+        try:
+            rows=(supabase.table("user_game_scores").select("game_key,score,display_name,created_at")
+                  .eq("game_key",game).order("score",desc=True).limit(30).execute()).data or []
+            if rows:
+                st.dataframe([{"بازیکن":r.get("display_name") or "بازیکن","امتیاز":r.get("score",0),"تاریخ":str(r.get("created_at",""))[:10]} for r in rows],
+                             use_container_width=True,hide_index=True)
+            else: st.caption("هنوز رکوردی ثبت نشده است.")
+        except Exception:
+            st.caption("برای فعال‌شدن رتبه‌بندی، SQL تکمیلی را اجرا کن.")
+
+
 # ============================================================
 # WORKSPACE NAVIGATION
 # ============================================================
 def render_bottom_navigation() -> None:
     """Bottom navigation built from buttons to avoid stale radio widget state."""
     items = [("⌂", "خانه"), ("▤", "چت"), ("＋", "ساختن"),
-             ("▥", "گنجینه"), ("◈", "اکسپلور"), ("♧", "آکادمی"), ("⚙", "تنظیمات")]
+             ("▥", "گنجینه"), ("◈", "اکسپلور"), ("🎮", "بازی‌ها"), ("♧", "آکادمی"), ("⚙", "تنظیمات")]
     cols = st.columns(len(items), gap="small")
     current = st.session_state.get("vd_tab", "خانه")
     for col, (symbol, target) in zip(cols, items):
@@ -6015,6 +6583,7 @@ def render_home_workspace() -> None:
         """,
         unsafe_allow_html=True,
     )
+    st.caption(f"خوش آمدی، {current_nickname()} ✨")
     render_vardast_minigame()
     st.markdown("#### با ور دست شروع کن")
     quick_prompt = st.text_input(
@@ -6140,6 +6709,39 @@ def render_selected_studio(section: str) -> None:
 def render_chat_workspace() -> None:
     st.markdown('<div class="vd-eyebrow">CHAT WORKSPACE</div><div class="vd-heading">گفتگو با ور دست</div>',unsafe_allow_html=True)
     st.caption(f"موتور فعال: {selected_ai_name()}")
+    if st.session_state.active_chat:
+        active_row = next((x for x in st.session_state.get("chats", []) if str(x.get("id")) == str(st.session_state.active_chat)), {})
+        with st.expander("مدیریت گفتگوی جاری", expanded=False):
+            renamed = st.text_input("عنوان گفتگو", value=str(active_row.get("title") or "گفتگوی تازه"), key=f"vd_rename_active_{st.session_state.active_chat}")
+            mc1, mc2, mc3 = st.columns(3)
+            with mc1:
+                if st.button("ذخیره نام", key=f"vd_save_chat_name_{st.session_state.active_chat}", use_container_width=True):
+                    update_chat_title(st.session_state.active_chat, renamed)
+                    st.success("عنوان گفتگو ذخیره شد.")
+                    st.rerun()
+            with mc2:
+                if st.button("پاک‌کردن پیام‌ها", key=f"vd_clear_chat_{st.session_state.active_chat}", use_container_width=True):
+                    st.session_state["_vd_confirm_clear_chat"] = st.session_state.active_chat
+            with mc3:
+                if st.button("حذف گفتگو", key=f"vd_delete_chat_{st.session_state.active_chat}", use_container_width=True):
+                    st.session_state["_vd_confirm_delete_chat"] = st.session_state.active_chat
+            if st.session_state.get("_vd_confirm_clear_chat") == st.session_state.active_chat:
+                st.warning("این کار همه پیام‌های همین گفتگو را حذف می‌کند.")
+                if st.button("تأیید پاک‌کردن پیام‌ها", key=f"vd_confirm_clear_{st.session_state.active_chat}"):
+                    try:
+                        supabase.table("messages").delete().eq("conversation_id", st.session_state.active_chat).eq("user_id", current_user_id()).execute()
+                        st.session_state.messages = []
+                        st.session_state.chat_loaded = True
+                        st.session_state.pop("_vd_confirm_clear_chat", None)
+                        st.success("پیام‌های گفتگو پاک شدند.")
+                        st.rerun()
+                    except Exception as clear_exc:
+                        show_error("پاک‌کردن پیام‌ها ناموفق بود", clear_exc)
+            if st.session_state.get("_vd_confirm_delete_chat") == st.session_state.active_chat:
+                st.warning("حذف گفتگو برگشت‌پذیر نیست.")
+                if st.button("تأیید حذف گفتگو", key=f"vd_confirm_delete_{st.session_state.active_chat}"):
+                    st.session_state.pop("_vd_confirm_delete_chat", None)
+                    delete_chat(st.session_state.active_chat)
     if not st.session_state.active_chat:
         st.info("برای شروع، از منوی کناری گفتگوی تازه بساز یا گفتگوی قبلی را انتخاب کن.")
         return
@@ -6590,6 +7192,12 @@ def main() -> None:
     if not st.session_state.user:
         auth_screen()
         st.stop()
+    profile = get_user_profile()
+    if not profile.get("nickname"):
+        render_nickname_onboarding()
+        st.stop()
+    # Load memory scoped to the authenticated user before constructing any AI context.
+    load_smart_memory()
     render_sidebar()
     render_bottom_navigation()
     tab=st.session_state.get("vd_tab","خانه")
@@ -6600,7 +7208,7 @@ def main() -> None:
     if tab=="ساختن":
         render_create_workspace(); return
     if tab=="کتابخانه":
-        st.markdown('<div class="vd-eyebrow">ARCHIVE & KNOWLEDGE</div><div class="vd-heading">گنجینه و منبع دانش</div>',unsafe_allow_html=True)
+        st.markdown('<div class="vd-eyebrow">PERSONAL ARCHIVE</div><div class="vd-heading">گنجینه</div>',unsafe_allow_html=True)
         knowledge_tab, personal_tab = st.tabs(["منبع دانش", "گنجینه"])
         with knowledge_tab:
             render_knowledge_library()
@@ -6609,12 +7217,15 @@ def main() -> None:
         return
     if tab=="اکسپلور":
         render_explore_page(); return
+    if tab=="بازی‌ها":
+        render_games_arcade(); return
     if tab=="آکادمی":
 
         st.markdown('<div class="vd-eyebrow">LEARNING SPACE</div><div class="vd-heading">آکادمی ور دست</div>',unsafe_allow_html=True)
         render_academy_page(); return
     if tab=="تنظیمات":
         render_app_settings()
+        render_profile_and_memory_settings()
         render_account_security()
         return
     render_home_workspace()
