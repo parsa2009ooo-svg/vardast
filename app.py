@@ -172,7 +172,7 @@ html,body,[class*="css"] {font-family:'Vazirmatn','IRANSans',Tahoma,Arial,sans-s
    linear-gradient(rgba(8,13,24,.88),rgba(8,13,24,.95));
  background-size:cover;background-position:center;background-attachment:scroll;
 }
-.block-container {max-width:1460px;padding-top:1.35rem;padding-bottom:7rem;}
+.block-container {max-width:1460px;padding-top:1.35rem;padding-bottom:8rem;}
 .hero {
  border:1px solid rgba(168,195,245,.22)!important;border-radius:26px!important;
  padding:1.65rem 1.8rem!important;margin-bottom:1.25rem!important;
@@ -238,19 +238,35 @@ div[data-testid="stMetric"] {
  background:rgba(75,126,207,.14);color:#dceaff;border-radius:999px;
  padding:.3rem .75rem;font-size:.78rem;
 }
+/* Floating, centered bottom navigation */
 div[class*="st-key-vd_bottom_nav"] {
- position:fixed;bottom:0;left:0;right:0;z-index:999;
- background:rgba(12,19,32,.97);border-top:1px solid rgba(151,180,228,.18);
- padding:8px max(12px,env(safe-area-inset-left));
- backdrop-filter:blur(18px);box-shadow:0 -8px 28px rgba(0,0,0,.32);
+ position:fixed!important;bottom:calc(12px + env(safe-area-inset-bottom))!important;
+ left:50%!important;right:auto!important;transform:translateX(-50%);
+ width:min( min(980px, calc(100vw - 28px)), 980px)!important;
+ z-index:9999!important;box-sizing:border-box;
+ padding:8px 10px!important;border:1px solid rgba(168,198,245,.24)!important;
+ border-radius:24px!important;
+ background:linear-gradient(135deg,rgba(17,27,46,.94),rgba(25,43,70,.91))!important;
+ -webkit-backdrop-filter:blur(22px);backdrop-filter:blur(22px);
+ box-shadow:0 12px 38px rgba(0,0,0,.42),inset 0 1px rgba(255,255,255,.07)!important;
 }
-div[class*="st-key-vd_bottom_nav"] [data-testid="stRadio"]>div {
- justify-content:space-around;gap:5px;
+div[class*="st-key-vd_bottom_nav"] [data-testid="stHorizontalBlock"]{gap:5px!important;align-items:center}
+div[class*="st-key-vd_bottom_nav"] [data-testid="column"]{min-width:0!important;padding:0!important}
+div[class*="st-key-vd_bottom_nav"] button {
+ min-height:48px!important;height:48px!important;padding:5px 2px!important;
+ border:1px solid transparent!important;border-radius:16px!important;
+ background:transparent!important;box-shadow:none!important;
+ color:#c7d5eb!important;font-size:clamp(.62rem,1.8vw,.78rem)!important;
+ line-height:1.35!important;white-space:pre-line!important;
+ transition:background .16s ease,border-color .16s ease,transform .16s ease!important;
 }
-div[class*="st-key-vd_bottom_nav"] label {
- font-size:.8rem!important;color:#d4def0!important;
+div[class*="st-key-vd_bottom_nav"] button[kind="primary"] {
+ background:linear-gradient(145deg,#315f9d,#244675)!important;
+ border-color:rgba(155,197,255,.42)!important;color:#fff!important;
+ box-shadow:0 5px 16px rgba(39,104,181,.28),inset 0 1px rgba(255,255,255,.13)!important;
 }
-div[class*="st-key-vd_bottom_nav"] [data-testid="stMarkdownContainer"] p {margin:0}
+div[class*="st-key-vd_bottom_nav"] button:hover{border-color:rgba(155,197,255,.3)!important;transform:translateY(-1px)}
+div[class*="st-key-vd_bottom_nav"] [data-testid="stMarkdownContainer"] p{margin:0}
 hr {border-color:rgba(165,188,225,.14)!important}
 
 small,.small-muted {color:var(--vd-muted)}
@@ -6527,17 +6543,18 @@ def render_bottom_navigation() -> None:
     """Bottom navigation built from buttons to avoid stale radio widget state."""
     items = [("⌂", "خانه"), ("▤", "چت"), ("＋", "ساختن"),
              ("▥", "گنجینه"), ("◈", "اکسپلور"), ("🎮", "بازی‌ها"), ("♧", "آکادمی"), ("⚙", "تنظیمات")]
-    cols = st.columns(len(items), gap="small")
     current = st.session_state.get("vd_tab", "خانه")
-    for col, (symbol, target) in zip(cols, items):
-        with col:
-            if st.button(
-                f"{symbol}\n{target}", key=f"vd_bottom_{target}",
-                type="primary" if current == target else "secondary",
-                use_container_width=True,
-            ):
-                st.session_state.vd_tab = target
-                st.rerun()
+    with st.container(key="vd_bottom_nav"):
+        cols = st.columns(len(items), gap="small")
+        for col, (symbol, target) in zip(cols, items):
+            with col:
+                if st.button(
+                    f"{symbol}\n{target}", key=f"vd_bottom_{target}",
+                    type="primary" if current == target else "secondary",
+                    use_container_width=True,
+                ):
+                    st.session_state.vd_tab = target
+                    st.rerun()
 
 
 def _on_create_select_change() -> None:
@@ -7144,7 +7161,26 @@ def apply_vardast_appearance() -> None:
     compact = st.session_state.get("vd_compact_ui", True)
     light = st.session_state.get("vd_theme", "تیره") == "روشن"
     compact_css = """
-    .block-container{padding-top:.75rem!important;padding-bottom:4.5rem!important}
+    .block-container{padding-top:.75rem!important;padding-bottom:9.5rem!important}
+    /* Floating premium bottom navigation dock */
+    .st-key-vd_bottom_nav{position:fixed!important;z-index:9999!important;left:50%!important;
+      transform:translateX(-50%)!important;bottom:max(10px,env(safe-area-inset-bottom))!important;
+      width:min(1120px,calc(100vw - 24px))!important;padding:9px 11px 8px!important;
+      border:1px solid rgba(220,178,93,.34)!important;border-radius:22px!important;
+      background:linear-gradient(135deg,rgba(13,25,45,.96),rgba(22,39,67,.94))!important;
+      box-shadow:0 12px 38px rgba(0,0,0,.42),inset 0 1px rgba(255,255,255,.09)!important;
+      backdrop-filter:blur(18px)!important;-webkit-backdrop-filter:blur(18px)!important}
+    .st-key-vd_bottom_nav [data-testid="stHorizontalBlock"]{gap:5px!important;align-items:center!important}
+    .st-key-vd_bottom_nav button{min-height:48px!important;height:48px!important;padding:4px 2px!important;
+      border-radius:14px!important;border:1px solid transparent!important;background:transparent!important;
+      color:#b9c8df!important;font-size:.73rem!important;font-weight:650!important;line-height:1.15!important;
+      white-space:pre-line!important;box-shadow:none!important;transition:all .18s ease!important}
+    .st-key-vd_bottom_nav button[kind="primary"]{
+      background:linear-gradient(145deg,#f1cb79,#d59a3d)!important;color:#17263d!important;
+      border-color:rgba(255,231,174,.8)!important;box-shadow:0 5px 16px rgba(211,157,65,.28)!important}
+    .st-key-vd_bottom_nav button:hover{border-color:rgba(230,190,111,.45)!important;
+      background:rgba(220,178,93,.13)!important;color:#fff!important;transform:translateY(-2px)}
+    .st-key-vd_bottom_nav button[kind="primary"]:hover{background:linear-gradient(145deg,#ffdc91,#e3aa50)!important;color:#17263d!important}
     .hero{padding:1rem 1.2rem!important;margin-bottom:.8rem!important;border-radius:17px!important}
     .hero h1{font-size:1.45rem!important}.hero p{font-size:.86rem!important;line-height:1.55!important}
     .vd-heading{font-size:1.22rem!important}.vd-card{padding:12px 14px!important;min-height:84px!important}
@@ -7166,7 +7202,17 @@ def apply_vardast_appearance() -> None:
       padding:0!important;border-radius:10px!important;border:1px solid rgba(135,153,180,.20)!important;
       background:rgba(110,130,160,.07)!important;font-size:1rem!important;font-weight:600!important;}
 
-    @media(max-width:640px){.vd-overview-strip{grid-template-columns:1fr 1fr}.vd-overview-credit{grid-column:1/-1}}
+    @media(max-width:640px){
+      .vd-overview-strip{grid-template-columns:1fr 1fr}.vd-overview-credit{grid-column:1/-1}
+      .block-container{padding-bottom:10.5rem!important}
+      .st-key-vd_bottom_nav{width:calc(100vw - 14px)!important;bottom:max(6px,env(safe-area-inset-bottom))!important;
+        padding:7px 6px 6px!important;border-radius:19px!important}
+      .st-key-vd_bottom_nav [data-testid="stHorizontalBlock"]{display:grid!important;
+        grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:4px!important}
+      .st-key-vd_bottom_nav [data-testid="column"]{width:auto!important;min-width:0!important;flex:unset!important}
+      .st-key-vd_bottom_nav button{min-height:42px!important;height:42px!important;font-size:.68rem!important;
+        border-radius:12px!important;padding:3px 1px!important}
+    }
     """ if compact else ""
     light_css = """
     .stApp,[data-testid="stAppViewContainer"]{background:#f3f6fb!important;color:#1b2638!important}
