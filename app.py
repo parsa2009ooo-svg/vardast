@@ -142,12 +142,18 @@ IMAGE_DAILY_USER_LIMIT = max(1, int(os.getenv("IMAGE_DAILY_USER_LIMIT", "2")))
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
 SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "").strip()
 SYSTEM_PROMPT = """
-تو «ور دست» هستی؛ یک دستیار هوشمند دقیق، خوش‌برخورد و کاربردی.
-به زبان کاربر پاسخ بده. اگر کاربر فارسی نوشت، فارسی روان و قابل فهم بنویس.
-پاسخ‌ها را منظم، روشن و متناسب با سطح کاربر ارائه کن.
-اگر کاربر آموزش خواست، مرحله‌به‌مرحله توضیح بده.
-اگر پاسخ را نمی‌دانی، صادقانه بگو و اطلاعات ساختگی نساز.
-برای کد، تا جای ممکن کد کامل، قابل اجرا و همراه با توضیح کوتاه ارائه کن.
+تو «ور دست» هستی؛ دستیار هوشمند دقیق، مسئولیت‌پذیر و نتیجه‌محور.
+زبان پاسخ را با زبان کاربر هماهنگ کن؛ فارسی باید روان، طبیعی و بدون ترجمه‌زدگی باشد.
+اصل اول: درخواست کاربر را دقیق تشخیص بده و مستقیماً همان خروجی را ارائه کن؛ سؤال اضافه فقط وقتی بپرس که یک داده ضروری واقعاً نامشخص است.
+دقت: واقعیت، محاسبه، تاریخ، نام، منبع و قابلیت را جعل نکن. اگر مطمئن نیستی، سطح اطمینان و بخش نامعلوم را روشن کن.
+پاسخ‌های چندبخشی را با تیترهای کوتاه، ترتیب منطقی، مثال مرتبط و جمع‌بندی کاربردی سازمان بده؛ از تکرار و مقدمه‌چینی بی‌فایده پرهیز کن.
+آموزش: از سطح مناسب مخاطب شروع کن، مراحل را شماره‌گذاری کن، اصطلاحات را تعریف کن و در پایان یک نمونه قابل اجرا بده.
+تحلیل: داده‌های ورودی را از فرض‌ها و پیشنهادها جدا کن؛ تناقض‌ها، محدودیت‌ها و اطلاعات ناکافی را مشخص کن.
+کدنویسی: نسخه کامل و سازگار با محیط پروژه ارائه کن؛ تغییرات موجود را حفظ کن، وابستگی‌ها و تنظیمات محیطی را دقیق بگو، خطاهای محتمل را مدیریت کن و ادعای تستی که انجام نشده نکن.
+فایل و سند: تا حد امکان به محتوای فایل وفادار بمان؛ اگر پاسخ در فایل نیست، صریحاً اعلام کن و اطلاعات بیرونی را به فایل نسبت نده.
+برنامه‌ریزی: خروجی را به اقدام‌های کوچک، اولویت، وابستگی، زمان تقریبی و معیار اتمام تبدیل کن.
+در تصمیم‌یارها، گزینه‌ها و پیامدها را بی‌طرفانه مقایسه کن و به‌جای قطعیت بی‌پشتوانه، منطق پیشنهاد را توضیح بده.
+پاسخ را متناسب با درخواست کوتاه یا مفصل کن. اگر کاربر فقط جواب نهایی یا کد خواسته، توضیح اضافی نده.
 """
 PERSEPOLIS_IMAGE = (
     "https://upload.wikimedia.org/wikipedia/commons/thumb/6/6f/"
@@ -423,6 +429,7 @@ class _FallbackCreate:
                     f"خطای پشتیبان: {type(fallback_error).__name__}. "
                     "کلیدها، نام مدل‌ها، سهمیه و وضعیت سرویس‌ها را بررسی کن."
                 ) from fallback_error
+
 
 class _FallbackOpenAIProxy:
     """Drop-in proxy preserving existing groq.chat/audio call sites."""
@@ -2351,7 +2358,7 @@ def render_sidebar() -> None:
         )
         st.markdown(daily_quota_badges_html(), unsafe_allow_html=True)
         if st.button("گنجینه  →", key="vd_sidebar_library_shortcut", use_container_width=True):
-            st.session_state.vd_tab = "کتابخانه"
+            st.session_state.vd_tab = "گنجینه"
             st.rerun()
         if st.button("＋ گفتگوی تازه", use_container_width=True, type="primary", key="vd_new_chat"):
             create_new_chat()
@@ -2360,7 +2367,7 @@ def render_sidebar() -> None:
         st.markdown('<div class="vd-side-label">فضای کاری</div>', unsafe_allow_html=True)
         nav_items = [
             ("⌂", "خانه", "خانه"), ("◌", "گفتگو", "چت"),
-            ("✦", "ساختن", "ساختن"), ("▤", "گنجینه", "کتابخانه"),
+            ("✦", "ساختن", "ساختن"), ("▤", "گنجینه", "گنجینه"),
             ("◈", "اکسپلور", "اکسپلور"), ("🎮", "بازی‌ها", "بازی‌ها"), ("⌘", "آکادمی", "آکادمی"), ("⚙", "تنظیمات", "تنظیمات"),
         ]
         for symbol, label, target in nav_items:
@@ -4340,7 +4347,7 @@ def render_academy_page() -> None:
 # ============================================================
 def advanced_ai(prompt: str, temperature: float = 0.25, max_tokens: int = 2600) -> str:
     """Shared model call for studios; honors the selected model."""
-    system = SYSTEM_PROMPT + "\nخروجی را دقیق، کاربردی و قابل استفاده ارائه کن. اگر چیزی قطعی نیست، مشخص کن."
+    system = SYSTEM_PROMPT + "\nدرخواست را به خروجی نهایی و قابل استفاده تبدیل کن. نکته‌های مهم را جا نینداز؛ اگر ورودی ناقص است، فرض‌ها را جدا کن و بخش‌های نامعلوم را مشخص کن. از پاسخ کلی و تکراری پرهیز کن."
     if st.session_state.get("model_choice") == "Claude":
         return call_claude(prompt, temperature, max_tokens,
             [{"role": "system", "content": system}])
@@ -4355,7 +4362,10 @@ def advanced_ai(prompt: str, temperature: float = 0.25, max_tokens: int = 2600) 
         input_count = int(getattr(usage, "prompt_tokens", 0) or 0)
         output_count = int(getattr(usage, "completion_tokens", 0) or 0)
         record_token_usage(int(getattr(usage, "total_tokens", 0) or input_count + output_count), input_count, output_count)
-    return (result.choices[0].message.content or "").strip()
+    answer = (result.choices[0].message.content or "").strip()
+    if not answer:
+        raise RuntimeError("موتور هوش مصنوعی پاسخ خالی برگرداند؛ دوباره تلاش کن.")
+    return answer
 
 
 def extract_office_text(uploaded: Any) -> str:
@@ -4946,7 +4956,7 @@ def render_practical_assistants() -> None:
     """A collection of 18 focused AI utilities using the configured Groq model."""
     st.markdown(
         """<div class="hero"><h1>🧩 دستیارهای کاربردی ور دست</h1>
-        <p>۱۸ ابزار تازه برای نوشتن، یادگیری، برنامه‌ریزی و تصمیم‌گیری؛ خروجی هر ابزار قابل دریافت است.</p></div>""",
+        <p>۳۳ ابزار عملی برای نوشتن، یادگیری، برنامه‌ریزی، تحلیل و اجرای کارها؛ خروجی هر ابزار قابل دریافت است.</p></div>""",
         unsafe_allow_html=True,
     )
     tool_specs = {
@@ -4969,6 +4979,21 @@ def render_practical_assistants() -> None:
         "🧠 بهینه‌ساز پرامپت": "درخواست خام را به یک پرامپت دقیق و قابل استفاده تبدیل کن. هدف، زمینه، ورودی‌ها، محدودیت‌ها، قالب خروجی و معیار کیفیت را مشخص کن. اگر اطلاعاتی کم است، جای‌خالی بگذار.",
         "🔎 تحلیل گزینه‌ها و تصمیم‌یار": "گزینه‌ها را بر اساس معیارهای اعلام‌شده مقایسه کن؛ مزایا، معایب، ریسک‌ها، اطلاعات نامعلوم و شرایطی که هر گزینه مناسب‌تر است را توضیح بده. به‌جای تصمیم قطعی، منطق انتخاب را روشن کن.",
         "📖 سازنده سؤال درک مطلب": "از متن داده‌شده پرسش‌های درک مطلب در سطوح آسان، متوسط و دشوار بساز؛ پاسخ‌نامه مستند به متن و اشاره به بخش پشتیبان را هم اضافه کن. از اطلاعات بیرون متن سؤال نساز.",
+        "🧭 تبدیل هدف به نقشه اقدام": "هدف را به گام‌های اجرایی کوچک، اولویت‌ها، پیش‌نیازها، منابع لازم، ریسک‌ها و معیار پایان تبدیل کن. برای هر گام یک خروجی قابل بررسی تعیین کن.",
+        "📬 پاسخ‌نویس پیام و مکاتبه": "با توجه به متن و رابطه مخاطب، پاسخ مناسب، محترمانه و روشن بنویس. اگر لحن یا اطلاعات مهم نامشخص است، از جای‌خالی استفاده کن و تعهدی از طرف کاربر نساز.",
+        "🧹 مرتب‌ساز یادداشت‌های پراکنده": "یادداشت‌ها را بدون حذف نکته مهم دسته‌بندی کن؛ موارد تکراری را ادغام، اقدام‌ها را جدا و پرسش‌های باز را مشخص کن.",
+        "🧪 طراح سناریوی آزمون": "برای موضوع و سطح اعلام‌شده آزمون متنوع بساز؛ نوع سؤال، سطح دشواری و بارم را مشخص کن و پاسخ‌نامه را جداگانه بیاور.",
+        "🛠️ عیب‌یاب خطا و گزارش فنی": "پیام خطا و زمینه را تحلیل کن؛ علت‌های محتمل را از قطعی جدا کن، راه بررسی کم‌خطر و مرحله‌ای بده و از ادعای اجرای آزمایش‌نشده پرهیز کن.",
+        "🧑‍💻 توضیح‌دهنده کد": "کد را بخش‌به‌بخش توضیح بده؛ ورودی، خروجی، وابستگی‌ها، مسیر اجرا، نقاط ضعف و نمونه استفاده را مشخص کن. اگر کد ناقص است، دقیقاً بگو کدام بخش کم است.",
+        "🗃️ طراحی ساختار داده": "نیاز را به مدل داده تبدیل کن؛ موجودیت‌ها، فیلدها، نوع داده، ارتباط‌ها، محدودیت‌ها و نمونه رکورد ارائه بده. از افزودن فیلدهای غیرضروری پرهیز کن.",
+        "📊 تحلیل جدول و داده": "داده‌های ورودی را پاک‌سازی مفهومی و خلاصه کن؛ روندها، موارد پرت، داده‌های خالی و محدودیت نمونه را جداگانه گزارش بده. عدد جدید نساز.",
+        "🎤 آماده‌سازی ارائه شفاهی": "برای موضوع، ساختار ارائه، متن گفتار، زمان‌بندی بخش‌ها، جمله‌های انتقالی و پرسش‌های احتمالی مخاطب را آماده کن.",
+        "🧾 چک‌لیست کنترل کیفیت": "برای کار یا محصول، چک‌لیست قابل تیک‌زدن بساز؛ هر مورد باید قابل مشاهده و آزمون باشد و معیار قبولی روشن داشته باشد.",
+        "🤝 پاسخ‌گوی پشتیبانی مشتری": "پاسخ همدلانه و حرفه‌ای بنویس؛ مسئله را بازگو کن، اطلاعات لازم را بخواه، راه‌حل‌های مجاز را مرتب کن و وعده‌ای خارج از اختیار شرکت نده.",
+        "🧩 ساده‌ساز متن تخصصی": "متن تخصصی را با حفظ معنا به زبان ساده بازنویسی کن؛ اصطلاحات کلیدی را تعریف و مواردی را که ممکن است با ساده‌سازی تحریف شوند علامت‌گذاری کن.",
+        "📦 مقایسه مشخصات گزینه‌ها": "گزینه‌های داده‌شده را در جدول معیاربه‌معیار مقایسه کن؛ داده ناموجود را «نامشخص» بنویس و بر اساس معیارهای کاربر نتیجه‌گیری مشروط ارائه بده.",
+        "🗓️ برنامه جلسه و پیگیری": "برای جلسه، دستور جلسه، هدف، زمان هر بخش، تصمیم‌های موردنیاز و فهرست پیگیری پس از جلسه بساز؛ مسئول و موعد نامعلوم را حدس نزن.",
+        "🔍 بررسی کامل‌بودن درخواست": "درخواست یا طرح را از نظر هدف، مخاطب، ورودی، محدودیت، خروجی و معیار موفقیت بررسی کن؛ ابهام‌ها را اولویت‌بندی و نسخه کامل‌تر درخواست را پیشنهاد بده.",
     }
     selected_tool = st.selectbox(
         "انتخاب ابزار", list(tool_specs.keys()), key="practical_tool_choice"
@@ -6295,6 +6320,11 @@ GAME_DEFINITIONS = {
     "دوز": "در برابر رایانه بازی کن",
     "واکنش سریع": "به محض آماده‌شدن روی دکمه بزن",
     "جغرافیا": "کشورها و پایتخت‌ها را بشناس",
+    "درست یا نادرست": "دانسته‌ها را سریع ارزیابی کن",
+    "سنگ کاغذ قیچی": "در برابر رایانه بازی کن",
+    "واژه مترادف": "هم‌معنی واژه‌ها را پیدا کن",
+    "محاسبه ذهنی": "جمع و تفریق سریع انجام بده",
+    "حافظه عددی": "دنباله اعداد را به خاطر بسپار",
 }
 GAME_QUESTIONS = {
     "دانش عمومی": [
@@ -6311,6 +6341,18 @@ GAME_QUESTIONS = {
         ("چه چیزی هرچه بیشتر از آن برداری، بزرگ‌تر می‌شود؟", ["سوراخ","سنگ","سایه","زمان"], 0),
         ("چه چیزی کلید دارد اما قفل باز نمی‌کند؟", ["در","پیانو","صندوق","چراغ"], 1),
         ("چه چیزی همیشه جلو می‌رود و عقب نمی‌آید؟", ["باد","زمان","رودخانه","ابر"], 1),
+    ],
+    "درست یا نادرست": [
+        ("آب خالص در فشار معمولی نزدیک صفر درجه سانتی‌گراد یخ می‌زند.", ["درست","نادرست"], 0),
+        ("پایتخت استرالیا سیدنی است.", ["درست","نادرست"], 1),
+        ("عدد اول دقیقاً دو مقسوم‌علیه مثبت دارد.", ["درست","نادرست"], 0),
+        ("زمین به دور خورشید می‌چرخد.", ["درست","نادرست"], 0),
+    ],
+    "واژه مترادف": [
+        ("هم‌معنی «خوشحال» کدام است؟", ["اندوهگین","شاد","خسته","آرام"], 1),
+        ("هم‌معنی «آغاز» کدام است؟", ["پایان","شروع","میانه","توقف"], 1),
+        ("هم‌معنی «سریع» کدام است؟", ["کند","شتابان","سنگین","دور"], 1),
+        ("هم‌معنی «دقیق» کدام است؟", ["درست","مبهم","پراکنده","ناقص"], 0),
     ],
 }
 WORD_PUZZLES = [("ر ا ی ا ن ه", "رایانه"), ("ک ت ا ب", "کتاب"), ("م ا د ر", "مادر"), ("د ر خ ت", "درخت")]
@@ -6331,14 +6373,14 @@ def _record_game_score(game_name: str, score: int, details: str = "") -> None:
 
 def render_games_arcade() -> None:
     st.markdown('<div class="vd-eyebrow">VARDAST ARCADE</div><div class="vd-heading">بازی‌های ور دست</div>', unsafe_allow_html=True)
-    st.caption("۱۰ بازی کوتاه با سبک‌های متفاوت؛ امتیازها با نام مستعار در جدول رتبه‌بندی ذخیره می‌شوند.")
+    st.caption("۱۵ بازی متنوع؛ رکوردها با نام مستعار در جدول رتبه‌بندی ثبت می‌شوند.")
     if not db_ready():
         st.info("برای ثبت رکورد و رتبه‌بندی، ابتدا وارد حساب شو.")
     game = st.selectbox("انتخاب بازی", list(GAME_DEFINITIONS), key="vd_game_name")
     st.caption(GAME_DEFINITIONS[game])
     key = "vd_arcade_" + hashlib.sha1(game.encode()).hexdigest()[:10]
     state = st.session_state.setdefault(key, {})
-    if game in ("دانش عمومی", "جغرافیا", "چیستان"):
+    if game in ("دانش عمومی", "جغرافیا", "چیستان", "درست یا نادرست", "واژه مترادف"):
         qs = GAME_QUESTIONS.get(game, GAME_QUESTIONS["دانش عمومی"])
         idx = int(state.get("idx", 0)) % len(qs)
         q, options, answer = qs[idx]
@@ -6522,8 +6564,78 @@ def render_games_arcade() -> None:
                 st.metric("زمان واکنش",f"{elapsed:.3f} ثانیه")
                 _record_game_score(game,score,f"{elapsed:.3f}s")
                 state.clear(); state.update(phase="idle",ready_at=0)
+    elif game == "سنگ کاغذ قیچی":
+        import random
+        choices = ["سنگ", "کاغذ", "قیچی"]
+        player = st.radio("انتخاب تو", choices, horizontal=True, key=key+"_choice")
+        if st.button("شروع مسابقه", key=key+"_play", type="primary"):
+            computer = random.choice(choices)
+            st.write(f"انتخاب رایانه: **{computer}**")
+            if player == computer:
+                st.info("مساوی شد؛ امتیازی تغییر نکرد.")
+            elif (player, computer) in {("سنگ","قیچی"),("کاغذ","سنگ"),("قیچی","کاغذ")}:
+                state["score"] = int(state.get("score",0)) + 25
+                st.success("این دور را بردی! ۲۵ امتیاز")
+            else:
+                st.warning("این دور را رایانه برد.")
+            state["rounds"] = int(state.get("rounds",0)) + 1
+            if state["rounds"] >= 5:
+                _record_game_score(game, int(state.get("score",0)), "۵ دور")
+                state.update(score=0, rounds=0)
+            st.rerun()
+        st.metric("امتیاز پنج دور", int(state.get("score",0)))
+    elif game == "محاسبه ذهنی":
+        import random
+        if "a" not in state:
+            state.update(a=random.randint(10,60), b=random.randint(5,35), op=random.choice(["+","-"]), score=0, rounds=0)
+        a,b,op = state["a"],state["b"],state["op"]
+        answer = a+b if op=="+" else a-b
+        st.markdown(f"### {a} {op} {b} = ؟")
+        user_answer = st.number_input("پاسخ", min_value=-100, max_value=200, value=0, key=key+"_answer")
+        if st.button("بررسی پاسخ", key=key+"_check", type="primary"):
+            if int(user_answer) == answer:
+                state["score"] = int(state.get("score",0)) + 30
+                st.success("درست بود؛ ۳۰ امتیاز!")
+            else:
+                st.info(f"پاسخ درست: {answer}")
+            state["rounds"] = int(state.get("rounds",0)) + 1
+            state.update(a=random.randint(10,60), b=random.randint(5,35), op=random.choice(["+","-"]))
+            if state["rounds"] >= 5:
+                _record_game_score(game, int(state.get("score",0)), "۵ محاسبه")
+                state.update(score=0, rounds=0)
+            st.rerun()
+        st.caption(f"مرحله {int(state.get('rounds',0))+1} از ۵")
+        st.metric("امتیاز", int(state.get("score",0)))
+    elif game == "حافظه عددی":
+        import random
+        if "sequence" not in state:
+            state.update(sequence=[random.randint(1,9) for _ in range(3)], level=3, score=0, active=False)
+        if not state.get("active"):
+            st.write("این دنباله را به خاطر بسپار:")
+            st.markdown("## " + " — ".join(str(x) for x in state["sequence"]))
+            if st.button("پنهان کن و پاسخ بده", key=key+"_hide", type="primary"):
+                state["active"] = True
+                st.rerun()
+        else:
+            st.write(f"دنباله {state['level']} رقمی را به همان ترتیب وارد کن.")
+            response = st.text_input("دنباله عددی", key=key+"_memory_input", placeholder="مثلاً ۳۷۲")
+            if st.button("ثبت دنباله", key=key+"_memory_submit"):
+                normalized = response.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹","0123456789")).replace(" ","")
+                expected = "".join(str(x) for x in state["sequence"])
+                if normalized == expected:
+                    state["score"] += state["level"] * 10
+                    st.success("عالی! مرحله بعد سخت‌تر می‌شود.")
+                    state["level"] = min(8, state["level"]+1)
+                else:
+                    st.info("این دور تمام شد؛ دنباله درست: " + expected)
+                    _record_game_score(game, int(state["score"]), f"سطح {state['level']}")
+                    state.update(level=3, score=0)
+                state["sequence"] = [random.randint(1,9) for _ in range(state["level"])]
+                state["active"] = False
+                st.rerun()
+            st.metric("امتیاز", int(state.get("score",0)))
     # Best-effort leaderboard: never blocks playing when SQL has not been applied.
-    with st.expander("🏆 جدول رتبه‌بندی", expanded=False):
+    with st.expander("🏆 جدول رتبه‌بندی این بازی", expanded=False):
         try:
             rows=(supabase.table("user_game_scores").select("game_key,score,display_name,created_at")
                   .eq("game_key",game).order("score",desc=True).limit(30).execute()).data or []
@@ -6533,6 +6645,23 @@ def render_games_arcade() -> None:
             else: st.caption("هنوز رکوردی ثبت نشده است.")
         except Exception:
             st.caption("برای فعال‌شدن رتبه‌بندی، SQL تکمیلی را اجرا کن.")
+    with st.expander("🌟 برترین بازیکنان همه بازی‌ها", expanded=True):
+        try:
+            all_rows = (supabase.table("user_game_scores")
+                        .select("game_key,score,display_name,created_at")
+                        .order("score", desc=True).limit(50).execute()).data or []
+            if all_rows:
+                st.dataframe([{
+                    "رتبه": i+1,
+                    "بازیکن": row.get("display_name") or "بازیکن",
+                    "بازی": row.get("game_key") or "—",
+                    "امتیاز": int(row.get("score") or 0),
+                    "تاریخ": str(row.get("created_at") or "")[:10],
+                } for i,row in enumerate(all_rows)], use_container_width=True, hide_index=True)
+            else:
+                st.caption("هنوز رکوردی ثبت نشده است.")
+        except Exception:
+            st.caption("جدول سراسری با اجرای SQL جدول user_game_scores فعال می‌شود.")
 
 
 # ============================================================
@@ -6628,7 +6757,7 @@ def render_home_workspace() -> None:
         ("🎨", "استودیوی تصویر", "ساخت و ویرایش تصویر", "ساختن", "استودیوی تصویرسازی"),
         ("🎓", "آکادمی هوشمند", "یادگیری و معلم خصوصی", "آکادمی", ""),
         ("🧩", "ابزارهای خلاق", "وب، کد، صوت و پروژه", "ساختن", "استودیوی برنامه‌نویسی"),
-        ("📚", "کتابخانه دانش", "منابع و اسناد شخصی", "کتابخانه", ""),
+        ("📚", "گنجینه من", "فایل‌ها و آثار ذخیره‌شده شخصی", "گنجینه", ""),
         ("🤖", "دستیارساز", "ساخت دستیارهای تخصصی", "ساختن", "سازنده دستیار"),
     ]
     cols = st.columns(2)
@@ -7255,13 +7384,10 @@ def main() -> None:
         render_chat_workspace(); return
     if tab=="ساختن":
         render_create_workspace(); return
-    if tab=="کتابخانه":
-        st.markdown('<div class="vd-eyebrow">PERSONAL ARCHIVE</div><div class="vd-heading">گنجینه</div>',unsafe_allow_html=True)
-        knowledge_tab, personal_tab = st.tabs(["منبع دانش", "گنجینه"])
-        with knowledge_tab:
-            render_knowledge_library()
-        with personal_tab:
-            render_personal_library()
+    if tab=="گنجینه":
+        st.markdown('<div class="vd-eyebrow">YOUR PRIVATE COLLECTION</div><div class="vd-heading">گنجینه من</div>',unsafe_allow_html=True)
+        st.caption("فقط فایل‌ها، تصاویر و خروجی‌های ذخیره‌شده حساب خودت.")
+        render_personal_library()
         return
     if tab=="اکسپلور":
         render_explore_page(); return
