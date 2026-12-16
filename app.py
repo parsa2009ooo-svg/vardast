@@ -424,7 +424,6 @@ class _FallbackCreate:
                     "کلیدها، نام مدل‌ها، سهمیه و وضعیت سرویس‌ها را بررسی کن."
                 ) from fallback_error
 
-
 class _FallbackOpenAIProxy:
     """Drop-in proxy preserving existing groq.chat/audio call sites."""
     def __init__(self, primary, fallback):
