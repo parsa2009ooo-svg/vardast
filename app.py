@@ -85,6 +85,10 @@ MAX_LIBRARY_ASSET_BYTES = 50 * 1024 * 1024
 # Reuse HTTP connections and retry only safe GET requests. This reduces connection
 # setup overhead and makes public image/market/font requests more resilient.
 HTTP = requests.Session()
+# Keep image-generation concurrency bounded on small Render instances.
+# This is a process-wide guard; it does not replace the per-user Supabase quota.
+from threading import BoundedSemaphore
+IMAGE_GENERATION_SEMAPHORE = BoundedSemaphore(max(1, min(2, int(os.getenv("IMAGE_GENERATION_CONCURRENCY", "1")))))
 HTTP.trust_env = True  # Respect standard proxy environment variables without hard-coding a proxy.
 AI_CONNECT_TIMEOUT = max(2.0, float(os.getenv("AI_CONNECT_TIMEOUT", "15")))
 AI_READ_TIMEOUT = max(10.0, float(os.getenv("AI_READ_TIMEOUT", "90")))
@@ -166,7 +170,7 @@ html,body,[class*="css"] {font-family:'Vazirmatn','IRANSans',Tahoma,Arial,sans-s
  background:
    radial-gradient(ellipse at 12% 0%,rgba(55,94,160,.24),transparent 38%),
    linear-gradient(rgba(8,13,24,.88),rgba(8,13,24,.95));
- background-size:cover;background-position:center;background-attachment:fixed;
+ background-size:cover;background-position:center;background-attachment:scroll;
 }
 .block-container {max-width:1460px;padding-top:1.35rem;padding-bottom:7rem;}
 .hero {
@@ -1475,18 +1479,12 @@ def _cloudflare_image(full_prompt: str, width: int, height: int) -> bytes:
     endpoint = f"https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/run/{CLOUDFLARE_IMAGE_MODEL}"
     # FLUX.1 Schnell accepts only prompt and steps. Sending width/height/num_steps
     # causes Cloudflare error 5006 because its input schema rejects extra fields.
-    # Retry only transient network/server failures. A 400 safety rejection is not retried.
-    from requests.adapters import HTTPAdapter
-    from urllib3.util.retry import Retry
-    session = requests.Session()
-    retry = Retry(total=2, connect=2, read=1, backoff_factor=1.0,
-                  status_forcelist=(429, 500, 502, 503, 504),
-                  allowed_methods=frozenset(["POST"]), raise_on_status=False)
-    session.mount("https://", HTTPAdapter(max_retries=retry))
-    response = session.post(endpoint, headers={
+    # Do not automatically retry expensive POST requests: retries can multiply load
+    # and create duplicate generations during provider congestion.
+    response = HTTP.post(endpoint, headers={
         "Authorization": f"Bearer {CLOUDFLARE_API_TOKEN}",
         "Content-Type": "application/json",
-    }, json={"prompt": full_prompt[:2048], "steps": 4}, timeout=(20, 150))
+    }, json={"prompt": full_prompt[:2048], "steps": 4}, timeout=(15, 105))
     if response.status_code != 200:
         detail = response.text[:500]
         if '"code":8007' in detail or "NSFW content" in detail:
@@ -1541,8 +1539,8 @@ def _cloudflare_edit_image(full_prompt: str, reference_image: Any, width: int, h
     files = {"input_image_0": ("reference.jpg", prepared, "image/jpeg")}
     data = {"prompt": full_prompt[:4000], "width": str(max(256, min(1920, int(width)))),
             "height": str(max(256, min(1920, int(height))))}
-    response = requests.post(endpoint, headers={"Authorization": f"Bearer {CLOUDFLARE_API_TOKEN}"},
-                             data=data, files=files, timeout=(25, 180))
+    response = HTTP.post(endpoint, headers={"Authorization": f"Bearer {CLOUDFLARE_API_TOKEN}"},
+                         data=data, files=files, timeout=(15, 120))
     if response.status_code != 200:
         detail = response.text[:600]
         if '"code":8007' in detail or "NSFW content" in detail:
@@ -1889,13 +1887,13 @@ def delete_own_explore_post(image: dict[str, Any]) -> None:
 
 def render_explore_page() -> None:
     st.markdown('<div class="vd-eyebrow">VARDAST COMMUNITY</div><div class="vd-heading">اکسپلور آثار وردست</div>', unsafe_allow_html=True)
-    st.caption("آثار ساخته‌شده و منتشرشده توسط اعضای وردست؛ تصاویر را ببین، پسند کن و دیدگاهت را بنویس.")
+    st.caption("۱۸ اثر تازه منتشرشده؛ برای سبک ماندن صفحه، آثار به‌صورت مرحله‌ای نمایش داده می‌شوند.")
     if not db_ready():
         st.info("برای دیدن و تعامل با آثار، وارد حساب کاربری شو.")
         return
     try:
         images = (supabase.table("explore_images").select("id,owner_id,title,prompt,object_path,bucket,mime_type,owner_label,created_at")
-                  .order("created_at", desc=True).limit(60).execute()).data or []
+                  .order("created_at", desc=True).limit(18).execute()).data or []
     except Exception as exc:
         show_error("بارگذاری اکسپلور انجام نشد؛ ابتدا فایل SQL به‌روزرسانی را در Supabase اجرا کن", exc)
         return
@@ -2737,6 +2735,9 @@ def render_image_studio() -> None:
             else:
                 progress = st.progress(0.0, text="آماده‌سازی تصویرسازی...")
                 for number in range(int(count)):
+                    if not IMAGE_GENERATION_SEMAPHORE.acquire(timeout=2):
+                        st.warning("سرویس تصویرسازی در حال پردازش درخواست دیگری است. کمی بعد دوباره تلاش کن؛ سهمیه‌ای مصرف نشد.")
+                        continue
                     try:
                         reserve_daily_image_slot()
                         progress.progress(number / int(count), text=f"در حال ساخت تصویر {number + 1} از {count}...")
@@ -2763,8 +2764,10 @@ def render_image_studio() -> None:
                             except Exception as library_exc:
                                 st.warning(f"تصویر ساخته شد، اما ذخیره خودکار در کتابخانه انجام نشد: {str(library_exc)[:180]}")
                         st.session_state["vd_image_reservation"] = False
+                        IMAGE_GENERATION_SEMAPHORE.release()
                     except Exception as exc:
                         release_daily_image_slot()
+                        IMAGE_GENERATION_SEMAPHORE.release()
                         st.session_state["last_image_fallback_prompt"] = st.session_state.get("last_image_fallback_prompt") or improve_image_prompt(prompt.strip())
                         show_error(f"ساخت تصویر شماره {number + 1} ناموفق بود؛ سهمیه کسر نشد", exc)
                         fallback_prompt = st.session_state.get("last_image_fallback_prompt", "")
