@@ -72,10 +72,10 @@ st.set_page_config(
     page_title="ور دست | دستیار هوشمند",
     page_icon="⚡",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="collapsed",
 )
 APP_NAME = "ور دست"
-APP_VERSION = "Vardast 7.2 | Responsive Workspace"
+APP_VERSION = "Vardast 7.3 | Mobile Chat + Gallery + Arcade"
 CREATOR = "سید محمد پارسا حسینی"
 MAX_PDF_BYTES = 30 * 1024 * 1024
 MAX_TEXT_BYTES = 20 * 1024 * 1024
@@ -2029,10 +2029,28 @@ def render_personal_library() -> None:
     query = st.text_input("جست‌وجو در فایل‌های شخصی", key="personal_library_query")
     filtered = [x for x in items if not query.strip() or query.lower() in str(x.get("title", "")).lower()]
     st.caption(f"{len(filtered)} فایل از {len(items)} فایل")
+    image_items = [x for x in filtered if str(x.get("mime_type", "")).startswith("image/")]
+    other_items = [x for x in filtered if x not in image_items]
+    if image_items:
+        st.markdown("#### 🖼️ گالری تصاویر")
+        image_cols = st.columns(3)
+        for idx, image_item in enumerate(image_items[:60]):
+            with image_cols[idx % 3]:
+                try:
+                    st.image(download_library_asset(image_item), caption=str(image_item.get("title") or "تصویر")[:48], use_container_width=True)
+                except Exception as image_exc:
+                    st.warning(f"پیش‌نمایش در دسترس نیست: {str(image_exc)[:90]}")
+                st.caption(str(image_item.get("category") or "عمومی"))
+    if other_items:
+        st.markdown("#### 📁 فایل‌ها و اسناد")
     for item in filtered:
         with st.expander(f"{ '🖼️' if str(item.get('mime_type','')).startswith('image/') else '📄' } {item.get('title','بدون عنوان')} · {item.get('category','عمومی')}"):
             st.caption(f"نوع: {item.get('kind','فایل')} · حجم: {int(item.get('size_bytes') or 0) / 1024:.1f} KB · {item.get('created_at','')}")
             if str(item.get("mime_type", "")).startswith("image/"):
+                try:
+                    st.image(download_library_asset(item), caption=item.get("title") or "پیش‌نمایش تصویر", use_container_width=True)
+                except Exception as image_exc:
+                    st.caption(f"پیش‌نمایش تصویر بارگذاری نشد: {str(image_exc)[:120]}")
                 if st.button("انتشار در اکسپلور", key=f"vd_publish_image_{item['id']}", use_container_width=True):
                     try:
                         publish_library_image(item)
@@ -4304,10 +4322,12 @@ def render_academy_report() -> None:
 
 def render_academy_page() -> None:
     st.markdown(
-        """<div class="hero"><h1>🎓 آکادمی ور دست</h1>
-        <p>یادگیری هوشمند؛ از آموزش تا تسلط</p>
-        <span class="small-muted">آموزش، تمرین، مرور و ارزیابی در یک محیط هوشمند</span></div>""",
-        unsafe_allow_html=True,
+        """<div class="vd-academy-hero">
+          <div class="vd-academy-kicker">VARDAST LEARNING LAB</div>
+          <h1>🎓 آکادمی ور دست</h1>
+          <p>یک مسیر منظم برای یادگیری، تمرین، سنجش و پیشرفت</p>
+          <div class="vd-academy-tags"><span>معلم هوشمند</span><span>فلش‌کارت</span><span>آزمون‌ساز</span><span>کارنامه</span></div>
+        </div>""", unsafe_allow_html=True,
     )
     defaults = {
         "tutor_messages": [], "tutor_source_text": "", "tutor_grade": "یازدهم",
@@ -6355,6 +6375,22 @@ GAME_QUESTIONS = {
         ("هم‌معنی «دقیق» کدام است؟", ["درست","مبهم","پراکنده","ناقص"], 0),
     ],
 }
+GAME_QUESTIONS["دانش عمومی"].extend([
+    ("کدام لایه جو زمین بیشترین پدیده‌های آب‌وهوایی را در خود دارد؟", ["استراتوسفر","تروپوسفر","مزوسفر","ترموسفر"], 1),
+    ("واحد SI برای شدت جریان الکتریکی چیست؟", ["ولت","اهم","آمپر","وات"], 2),
+    ("کدام عدد یک عدد اول است؟", ["۲۱","۲۷","۲۹","۳۳"], 2),
+    ("در سلول، بیشتر انرژی قابل استفاده در کدام اندامک تولید می‌شود؟", ["ریبوزوم","میتوکندری","هسته","دستگاه گلژی"], 1),
+    ("کدام گزینه یک الگوریتم مرتب‌سازی مقایسه‌ای است؟", ["Merge Sort","DFS","BFS","Dijkstra"], 0),
+])
+GAME_QUESTIONS["جغرافیا"].extend([
+    ("تنگه جبل‌الطارق کدام دو پهنه آبی را متصل می‌کند؟", ["دریای سرخ و مدیترانه","اقیانوس اطلس و مدیترانه","دریای سیاه و اژه","خلیج فارس و عمان"], 1),
+    ("رود دانوب به کدام دریا می‌ریزد؟", ["بالتیک","شمال","سیاه","آدریاتیک"], 2),
+    ("پایتخت مغولستان کدام است؟", ["آستانه","اولان‌باتور","تاشکند","بیشکک"], 1),
+])
+GAME_QUESTIONS["چیستان"].extend([
+    ("سه کلید بیرون اتاق و یک لامپ داخل اتاق است؛ فقط یک بار اجازه ورود داری. چطور کلید درست را پیدا می‌کنی؟", ["با آزمون هر سه","با گرمای لامپ و روشن بودن آن","با حدس","ممکن نیست"], 1),
+    ("اگر دیروز فردا بود، امروز جمعه می‌شد؛ امروز چه روزی است؟", ["شنبه","یکشنبه","دوشنبه","چهارشنبه"], 0),
+])
 WORD_PUZZLES = [("ر ا ی ا ن ه", "رایانه"), ("ک ت ا ب", "کتاب"), ("م ا د ر", "مادر"), ("د ر خ ت", "درخت")]
 def _record_game_score(game_name: str, score: int, details: str = "") -> None:
     if not db_ready():
@@ -6373,9 +6409,15 @@ def _record_game_score(game_name: str, score: int, details: str = "") -> None:
 
 def render_games_arcade() -> None:
     st.markdown('<div class="vd-eyebrow">VARDAST ARCADE</div><div class="vd-heading">بازی‌های ور دست</div>', unsafe_allow_html=True)
-    st.caption("۱۵ بازی متنوع؛ رکوردها با نام مستعار در جدول رتبه‌بندی ثبت می‌شوند.")
+    st.caption("۱۵ بازی · چالش‌های مرحله‌ای، رکورد شخصی و رقابت امتیازی")
+    st.markdown('<div class="vd-arcade-banner"><b>⚡ مأموریت روز</b><span>امروز یک بازی را کامل کن و رکورد تازه بساز.</span></div>', unsafe_allow_html=True)
+    mission_state = st.session_state.get("vd_arcade_daily_mission", {"played": set()})
+    completed_today = len(mission_state.get("played", set()))
+    st.progress(min(1.0, completed_today / 3), text=f"پیشرفت مأموریت امروز: {completed_today} از ۳ بازی")
     if not db_ready():
         st.info("برای ثبت رکورد و رتبه‌بندی، ابتدا وارد حساب شو.")
+    difficulty = st.select_slider("سطح رقابت", options=["آموزشی", "حرفه‌ای", "نابغه"], value="حرفه‌ای", key="vd_arcade_difficulty")
+    score_multiplier = {"آموزشی": 1, "حرفه‌ای": 2, "نابغه": 3}[difficulty]
     game = st.selectbox("انتخاب بازی", list(GAME_DEFINITIONS), key="vd_game_name")
     st.caption(GAME_DEFINITIONS[game])
     key = "vd_arcade_" + hashlib.sha1(game.encode()).hexdigest()[:10]
@@ -6390,9 +6432,10 @@ def render_games_arcade() -> None:
             if choice is None:
                 st.warning("یک گزینه انتخاب کن.")
             elif options.index(choice) == answer:
-                score = 100 + int(state.get("score", 0))
+                earned = 100 * score_multiplier
+                score = earned + int(state.get("score", 0))
                 state.update(score=score, idx=idx+1)
-                st.success("درست بود! ۱۰۰ امتیاز گرفتی.")
+                st.success(f"درست بود! {earned} امتیاز گرفتی.")
                 if idx+1 >= len(qs):
                     _record_game_score(game, score, "پایان دور")
                     state.update(idx=0, score=0)
@@ -6634,34 +6677,52 @@ def render_games_arcade() -> None:
                 state["active"] = False
                 st.rerun()
             st.metric("امتیاز", int(state.get("score",0)))
-    # Best-effort leaderboard: never blocks playing when SQL has not been applied.
+    # Existing user_game_scores table; no new SQL migration is required by this code.
     with st.expander("🏆 جدول رتبه‌بندی این بازی", expanded=False):
         try:
-            rows=(supabase.table("user_game_scores").select("game_key,score,display_name,created_at")
-                  .eq("game_key",game).order("score",desc=True).limit(30).execute()).data or []
+            rows = (supabase.table("user_game_scores").select("*")
+                    .eq("game_key", game).order("score", desc=True).limit(30).execute()).data or []
             if rows:
-                st.dataframe([{"بازیکن":r.get("display_name") or "بازیکن","امتیاز":r.get("score",0),"تاریخ":str(r.get("created_at",""))[:10]} for r in rows],
-                             use_container_width=True,hide_index=True)
-            else: st.caption("هنوز رکوردی ثبت نشده است.")
-        except Exception:
-            st.caption("برای فعال‌شدن رتبه‌بندی، SQL تکمیلی را اجرا کن.")
+                st.dataframe([{
+                    "بازیکن": r.get("display_name") or r.get("nickname") or "بازیکن",
+                    "امتیاز": int(r.get("score") or 0),
+                    "تاریخ": str(r.get("created_at") or "")[:10],
+                } for r in rows], use_container_width=True, hide_index=True)
+            else:
+                st.caption("هنوز رکوردی برای این بازی ثبت نشده است.")
+        except Exception as game_lb_exc:
+            st.caption(f"دریافت جدول این بازی ممکن نشد: {str(game_lb_exc)[:180]}")
     with st.expander("🌟 برترین بازیکنان همه بازی‌ها", expanded=True):
         try:
-            all_rows = (supabase.table("user_game_scores")
-                        .select("game_key,score,display_name,created_at")
-                        .order("score", desc=True).limit(50).execute()).data or []
+            all_rows = (supabase.table("user_game_scores").select("*")
+                        .order("score", desc=True).limit(100).execute()).data or []
             if all_rows:
                 st.dataframe([{
-                    "رتبه": i+1,
-                    "بازیکن": row.get("display_name") or "بازیکن",
+                    "رتبه": i + 1,
+                    "بازیکن": row.get("display_name") or row.get("nickname") or "بازیکن",
                     "بازی": row.get("game_key") or "—",
                     "امتیاز": int(row.get("score") or 0),
                     "تاریخ": str(row.get("created_at") or "")[:10],
-                } for i,row in enumerate(all_rows)], use_container_width=True, hide_index=True)
+                } for i, row in enumerate(all_rows)], use_container_width=True, hide_index=True)
             else:
                 st.caption("هنوز رکوردی ثبت نشده است.")
-        except Exception:
-            st.caption("جدول سراسری با اجرای SQL جدول user_game_scores فعال می‌شود.")
+        except Exception as global_exc:
+            try:
+                own_rows = (supabase.table("user_game_scores").select("*")
+                            .eq("user_id", str(current_user_id()))
+                            .order("score", desc=True).limit(50).execute()).data or []
+                if own_rows:
+                    st.info("دسترسی عمومی رتبه‌بندی محدود است؛ رکوردهای خودت را نمایش می‌دهیم.")
+                    st.dataframe([{
+                        "رتبه شخصی": i + 1, "بازی": row.get("game_key") or "—",
+                        "امتیاز": int(row.get("score") or 0),
+                        "تاریخ": str(row.get("created_at") or "")[:10],
+                    } for i, row in enumerate(own_rows)], use_container_width=True, hide_index=True)
+                else:
+                    st.caption(f"هنوز رکوردی برای نمایش نیست: {str(global_exc)[:180]}")
+            except Exception as own_exc:
+                st.error(f"خواندن جدول امتیازات ناموفق بود: {str(own_exc)[:220]}")
+
 
 
 # ============================================================
@@ -6891,28 +6952,52 @@ def render_chat_workspace() -> None:
                     st.session_state.pop("_vd_confirm_delete_chat", None)
                     delete_chat(st.session_state.active_chat)
     if not st.session_state.active_chat:
-        st.info("برای شروع، از منوی کناری گفتگوی تازه بساز یا گفتگوی قبلی را انتخاب کن.")
-        return
-    if not st.session_state.chat_loaded: load_messages(st.session_state.active_chat)
-    left,right=st.columns([4,1])
-    with left: st.caption("پرسش، فایل، تصویر و صدا در این محیط در دسترس‌اند.")
-    with right: render_export_panel()
+        try:
+            create_new_chat()
+        except Exception:
+            pass
+        if not st.session_state.active_chat:
+            st.session_state.active_chat = "local-" + uuid.uuid4().hex
+            st.session_state.messages = []
+            st.session_state.chat_loaded = True
+            st.session_state["_vd_local_chat"] = True
+    if not st.session_state.get("_vd_local_chat") and not st.session_state.chat_loaded:
+        load_messages(st.session_state.active_chat)
+    left, right = st.columns([4, 1])
+    with left:
+        st.caption("گفتگوی هوشمند · ارسال متن، فایل، تصویر و پیام صوتی")
+    with right:
+        render_export_panel()
     if st.session_state.messages:
         render_stats()
-        a,b=st.columns([1,5])
+        a, b = st.columns([1, 5])
         with a:
-            if st.button("🌿 ساخت شاخه گفتگو",use_container_width=True): create_branch()
+            if st.button("🌿 ساخت شاخه گفتگو", use_container_width=True, key="vd_chat_branch"):
+                create_branch()
         with b:
-            if st.button("🔄 تولید دوباره آخرین پاسخ",use_container_width=True): regenerate_answer()
+            if st.button("🔄 تولید دوباره آخرین پاسخ", use_container_width=True, key="vd_chat_regenerate"):
+                regenerate_answer()
     render_chat_history()
-    uploaded,extra_text=render_file_panel()
+    st.markdown("### پیام جدید")
+    with st.form("vd_chat_composer_form", clear_on_submit=True):
+        prompt = st.text_area(
+            "متن پیام", placeholder="پیامت را اینجا بنویس...",
+            height=105, key="vd_chat_composer_text", label_visibility="collapsed",
+        )
+        send = st.form_submit_button("ارسال پیام  ➤", use_container_width=True, type="primary")
+    uploaded, extra_text = render_file_panel()
     render_voice_panel()
-    prompt=st.chat_input("پیامت را برای ور دست بنویس...")
-    if prompt:
-        ctx=knowledge_context_for_query(prompt)
-        extra=(extra_text or "")+("\n\n---\nمنابع کتابخانه دانش:\n"+ctx if ctx else "")
-        handle_user_prompt(prompt,uploaded,extra)
-        safe_rerun()
+    if send:
+        if not prompt.strip():
+            st.warning("اول متن پیامت را بنویس.")
+        else:
+            ctx = knowledge_context_for_query(prompt)
+            extra = extra_text or ""
+            if ctx:
+                extra += "\\n\\n---\\nمنابع گنجینه دانش:\\n" + ctx
+            handle_user_prompt(prompt.strip(), uploaded, extra)
+            safe_rerun()
+
 
 
 # ============================================================
@@ -7309,6 +7394,30 @@ def apply_vardast_appearance() -> None:
     .st-key-vd_bottom_nav button:hover{border-color:rgba(230,190,111,.45)!important;
       background:rgba(220,178,93,.13)!important;color:#fff!important;transform:translateY(-2px)}
     .st-key-vd_bottom_nav button[kind="primary"]:hover{background:linear-gradient(145deg,#ffdc91,#e3aa50)!important;color:#17263d!important}
+    .vd-academy-hero{padding:22px 22px 18px;border:1px solid rgba(139,174,222,.30);
+      border-radius:24px 16px 26px 14px;background:radial-gradient(circle at 88% 8%,rgba(86,137,207,.34),transparent 38%),
+      linear-gradient(135deg,#1a3154,#101d33 72%);box-shadow:0 14px 34px rgba(0,0,0,.20);margin:8px 0 18px}
+    .vd-academy-kicker{font-size:.68rem;letter-spacing:.16em;color:#e4bd70;font-weight:800}
+    .vd-academy-hero h1{font-size:1.65rem;color:#f3f6ff;margin:.45rem 0}
+    .vd-academy-hero p{color:#c6d5eb;margin:.3rem 0 .9rem}
+    .vd-academy-tags{display:flex;flex-wrap:wrap;gap:7px}
+    .vd-academy-tags span{border:1px solid #ffffff22;background:#ffffff0d;border-radius:999px;padding:5px 10px;font-size:.72rem;color:#e1eafa}
+    .vd-arcade-banner{display:flex;flex-direction:column;gap:4px;padding:13px 16px;margin:10px 0 16px;
+      border:1px solid rgba(224,181,97,.32);border-radius:18px 12px 20px 12px;
+      background:linear-gradient(110deg,rgba(40,61,91,.85),rgba(20,31,49,.92));color:#e8eef8}
+    .vd-arcade-banner b{color:#f0ca7e}.vd-arcade-banner span{font-size:.82rem;color:#b9c9df}
+    div[data-testid="stForm"] textarea{min-height:92px!important;border-radius:16px!important}
+    div[data-testid="stForm"] button[kind="primary"]{min-height:48px!important;border-radius:14px!important;font-weight:750!important}
+    div[data-testid="stChatMessage"] div[data-testid="stHorizontalBlock"]{display:grid!important;
+      grid-template-columns:repeat(6,minmax(34px,1fr))!important;gap:5px!important;align-items:center!important}
+    div[data-testid="stChatMessage"] div[data-testid="stHorizontalBlock"] [data-testid="column"]{
+      width:auto!important;min-width:0!important;flex:unset!important}
+    div[data-testid="stChatMessage"] div[data-testid="stHorizontalBlock"] button{
+      width:100%!important;min-width:0!important;height:42px!important;padding:0!important}
+    @media(max-width:420px){
+      div[data-testid="stChatMessage"] div[data-testid="stHorizontalBlock"]{grid-template-columns:repeat(6,minmax(30px,1fr))!important;gap:3px!important}
+      div[data-testid="stChatMessage"] div[data-testid="stHorizontalBlock"] button{height:38px!important}
+    }
     .hero{padding:1rem 1.2rem!important;margin-bottom:.8rem!important;border-radius:17px!important}
     .hero h1{font-size:1.45rem!important}.hero p{font-size:.86rem!important;line-height:1.55!important}
     .vd-heading{font-size:1.22rem!important}.vd-card{padding:12px 14px!important;min-height:84px!important}
