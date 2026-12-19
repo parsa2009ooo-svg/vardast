@@ -178,7 +178,7 @@ html,body,[class*="css"] {font-family:'Vazirmatn','IRANSans',Tahoma,Arial,sans-s
    linear-gradient(rgba(8,13,24,.88),rgba(8,13,24,.95));
  background-size:cover;background-position:center;background-attachment:scroll;
 }
-.block-container {max-width:1460px;padding-top:1.35rem;padding-bottom:8rem;}
+.block-container {max-width:1460px;padding-top:1.35rem;padding-bottom:2rem;}
 .hero {
  border:1px solid rgba(168,195,245,.22)!important;border-radius:26px!important;
  padding:1.65rem 1.8rem!important;margin-bottom:1.25rem!important;
@@ -244,35 +244,20 @@ div[data-testid="stMetric"] {
  background:rgba(75,126,207,.14);color:#dceaff;border-radius:999px;
  padding:.3rem .75rem;font-size:.78rem;
 }
-/* Floating, centered bottom navigation */
-div[class*="st-key-vd_bottom_nav"] {
- position:fixed!important;bottom:calc(12px + env(safe-area-inset-bottom))!important;
- left:50%!important;right:auto!important;transform:translateX(-50%);
- width:min( min(980px, calc(100vw - 28px)), 980px)!important;
- z-index:9999!important;box-sizing:border-box;
- padding:8px 10px!important;border:1px solid rgba(168,198,245,.24)!important;
- border-radius:24px!important;
- background:linear-gradient(135deg,rgba(17,27,46,.94),rgba(25,43,70,.91))!important;
- -webkit-backdrop-filter:blur(22px);backdrop-filter:blur(22px);
- box-shadow:0 12px 38px rgba(0,0,0,.42),inset 0 1px rgba(255,255,255,.07)!important;
-}
-div[class*="st-key-vd_bottom_nav"] [data-testid="stHorizontalBlock"]{gap:5px!important;align-items:center}
-div[class*="st-key-vd_bottom_nav"] [data-testid="column"]{min-width:0!important;padding:0!important}
-div[class*="st-key-vd_bottom_nav"] button {
- min-height:48px!important;height:48px!important;padding:5px 2px!important;
- border:1px solid transparent!important;border-radius:16px!important;
- background:transparent!important;box-shadow:none!important;
- color:#c7d5eb!important;font-size:clamp(.62rem,1.8vw,.78rem)!important;
- line-height:1.35!important;white-space:pre-line!important;
- transition:background .16s ease,border-color .16s ease,transform .16s ease!important;
-}
-div[class*="st-key-vd_bottom_nav"] button[kind="primary"] {
- background:linear-gradient(145deg,#315f9d,#244675)!important;
- border-color:rgba(155,197,255,.42)!important;color:#fff!important;
- box-shadow:0 5px 16px rgba(39,104,181,.28),inset 0 1px rgba(255,255,255,.13)!important;
-}
-div[class*="st-key-vd_bottom_nav"] button:hover{border-color:rgba(155,197,255,.3)!important;transform:translateY(-1px)}
-div[class*="st-key-vd_bottom_nav"] [data-testid="stMarkdownContainer"] p{margin:0}
+/* Compact top navigation: never overlays the chat composer. */
+.st-key-vd_top_nav{margin:0 0 16px;padding:8px 9px;border:1px solid rgba(168,198,245,.18);
+ border-radius:18px 13px 20px 12px;background:linear-gradient(120deg,rgba(17,29,49,.92),rgba(27,45,73,.90));
+ box-shadow:0 8px 22px rgba(0,0,0,.14)}
+.st-key-vd_top_nav [data-testid="stHorizontalBlock"]{gap:7px!important;margin-bottom:5px}
+.st-key-vd_top_nav [data-testid="column"]{min-width:0!important;padding:0!important}
+.st-key-vd_top_nav button{min-height:43px!important;padding:5px 3px!important;border-radius:13px 10px 15px 9px!important;
+ border:1px solid rgba(166,194,235,.14)!important;background:rgba(255,255,255,.035)!important;
+ color:#d8e5f8!important;font-size:clamp(.68rem,2.1vw,.82rem)!important;font-weight:700!important;white-space:nowrap!important}
+.st-key-vd_top_nav button[kind="primary"]{background:linear-gradient(140deg,#e9bd69,#bd8738)!important;
+ color:#17263d!important;border-color:rgba(255,224,158,.7)!important;box-shadow:0 4px 13px rgba(204,151,62,.2)!important}
+.st-key-vd_top_nav button:hover{transform:translateY(-1px);border-color:rgba(225,186,111,.5)!important}
+@media(max-width:600px){.st-key-vd_top_nav{padding:7px 6px;margin-bottom:12px}
+ .st-key-vd_top_nav button{min-height:39px!important;font-size:.69rem!important;padding:4px 1px!important}}
 hr {border-color:rgba(165,188,225,.14)!important}
 
 small,.small-muted {color:var(--vd-muted)}
@@ -6873,22 +6858,23 @@ def render_vardast_world() -> None:
 # ============================================================
 # WORKSPACE NAVIGATION
 # ============================================================
-def render_bottom_navigation() -> None:
-    """Bottom navigation built from buttons to avoid stale radio widget state."""
-    items = [("⌂", "خانه"), ("▤", "چت"), ("🌐", "جهان"), ("＋", "ساختن"),
-             ("▥", "گنجینه"), ("◈", "اکسپلور"), ("🎮", "بازی‌ها"), ("♧", "آکادمی"), ("⚙", "تنظیمات")]
+def render_top_navigation() -> None:
+    """Top quick-navigation; intentionally not fixed so it never covers chat input."""
+    items = [
+        ("🏠 خانه", "خانه"), ("💬 چت", "چت"), ("🌍 جهان", "جهان ور دست"), ("🧠 یاور", "یاور"),
+        ("🎮 بازی‌ها", "بازی‌ها"), ("📚 گنجینه", "گنجینه"), ("✨ اکسپلور", "اکسپلور"), ("🎓 آکادمی", "آکادمی"),
+    ]
     current = st.session_state.get("vd_tab", "خانه")
-    with st.container(key="vd_bottom_nav"):
-        cols = st.columns(len(items), gap="small")
-        for col, (symbol, target) in zip(cols, items):
-            with col:
-                if st.button(
-                    f"{symbol}\n{target}", key=f"vd_bottom_{target}",
-                    type="primary" if current == target else "secondary",
-                    use_container_width=True,
-                ):
-                    st.session_state.vd_tab = ("جهان ور دست" if target == "جهان" else target)
-                    st.rerun()
+    with st.container(key="vd_top_nav"):
+        for row_start in (0, 4):
+            cols = st.columns(4, gap="small")
+            for col, (label, target) in zip(cols, items[row_start:row_start + 4]):
+                with col:
+                    if st.button(label, key=f"vd_top_{target}",
+                                 type="primary" if current == target else "secondary",
+                                 use_container_width=True):
+                        st.session_state.vd_tab = target
+                        st.rerun()
 
 
 def _on_create_select_change() -> None:
@@ -7511,26 +7497,8 @@ def apply_vardast_appearance() -> None:
     compact = st.session_state.get("vd_compact_ui", True)
     light = st.session_state.get("vd_theme", "تیره") == "روشن"
     compact_css = """
-    .block-container{padding-top:.75rem!important;padding-bottom:9.5rem!important}
-    /* Floating premium bottom navigation dock */
-    .st-key-vd_bottom_nav{position:fixed!important;z-index:9999!important;left:50%!important;
-      transform:translateX(-50%)!important;bottom:max(10px,env(safe-area-inset-bottom))!important;
-      width:min(1120px,calc(100vw - 24px))!important;padding:9px 11px 8px!important;
-      border:1px solid rgba(220,178,93,.34)!important;border-radius:22px!important;
-      background:linear-gradient(135deg,rgba(13,25,45,.96),rgba(22,39,67,.94))!important;
-      box-shadow:0 12px 38px rgba(0,0,0,.42),inset 0 1px rgba(255,255,255,.09)!important;
-      backdrop-filter:blur(18px)!important;-webkit-backdrop-filter:blur(18px)!important}
-    .st-key-vd_bottom_nav [data-testid="stHorizontalBlock"]{gap:5px!important;align-items:center!important}
-    .st-key-vd_bottom_nav button{min-height:48px!important;height:48px!important;padding:4px 2px!important;
-      border-radius:14px!important;border:1px solid transparent!important;background:transparent!important;
-      color:#b9c8df!important;font-size:.73rem!important;font-weight:650!important;line-height:1.15!important;
-      white-space:pre-line!important;box-shadow:none!important;transition:all .18s ease!important}
-    .st-key-vd_bottom_nav button[kind="primary"]{
-      background:linear-gradient(145deg,#f1cb79,#d59a3d)!important;color:#17263d!important;
-      border-color:rgba(255,231,174,.8)!important;box-shadow:0 5px 16px rgba(211,157,65,.28)!important}
-    .st-key-vd_bottom_nav button:hover{border-color:rgba(230,190,111,.45)!important;
-      background:rgba(220,178,93,.13)!important;color:#fff!important;transform:translateY(-2px)}
-    .st-key-vd_bottom_nav button[kind="primary"]:hover{background:linear-gradient(145deg,#ffdc91,#e3aa50)!important;color:#17263d!important}
+    .block-container{padding-top:.75rem!important;padding-bottom:2rem!important}
+    .st-key-vd_bottom_nav{display:none!important}
     .vd-academy-hero{padding:22px 22px 18px;border:1px solid rgba(139,174,222,.30);
       border-radius:24px 16px 26px 14px;background:radial-gradient(circle at 88% 8%,rgba(86,137,207,.34),transparent 38%),
       linear-gradient(135deg,#1a3154,#101d33 72%);box-shadow:0 14px 34px rgba(0,0,0,.20);margin:8px 0 18px}
@@ -7578,14 +7546,8 @@ def apply_vardast_appearance() -> None:
 
     @media(max-width:640px){
       .vd-overview-strip{grid-template-columns:1fr 1fr}.vd-overview-credit{grid-column:1/-1}
-      .block-container{padding-bottom:10.5rem!important}
-      .st-key-vd_bottom_nav{width:calc(100vw - 14px)!important;bottom:max(6px,env(safe-area-inset-bottom))!important;
-        padding:7px 6px 6px!important;border-radius:19px!important}
-      .st-key-vd_bottom_nav [data-testid="stHorizontalBlock"]{display:grid!important;
-        grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:4px!important}
-      .st-key-vd_bottom_nav [data-testid="column"]{width:auto!important;min-width:0!important;flex:unset!important}
-      .st-key-vd_bottom_nav button{min-height:42px!important;height:42px!important;font-size:.68rem!important;
-        border-radius:12px!important;padding:3px 1px!important}
+      .block-container{padding-bottom:2rem!important}
+      .st-key-vd_bottom_nav{display:none!important}
     }
     """ if compact else ""
     light_css = """
@@ -7622,7 +7584,7 @@ def main() -> None:
     # Load memory scoped to the authenticated user before constructing any AI context.
     load_smart_memory()
     render_sidebar()
-    render_bottom_navigation()
+    render_top_navigation()
     tab=st.session_state.get("vd_tab","خانه")
     if tab=="خانه":
         render_home_workspace(); return
