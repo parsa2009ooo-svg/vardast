@@ -966,7 +966,10 @@ def create_new_chat() -> None:
 
 
 def save_message(role: str, content: str) -> Optional[str]:
-    if not db_ready() or not st.session_state.active_chat:
+    # Local fallback chats must never attempt to insert a synthetic local-* id into Supabase.
+    if (not db_ready() or not st.session_state.active_chat
+            or st.session_state.get("_vd_local_chat")
+            or str(st.session_state.active_chat).startswith("local-")):
         return None
     try:
         result = supabase.table("messages").insert({
@@ -2385,7 +2388,7 @@ def render_sidebar() -> None:
         st.markdown('<div class="vd-side-label">فضای کاری</div>', unsafe_allow_html=True)
         nav_items = [
             ("⌂", "خانه", "خانه"), ("◌", "گفتگو", "چت"),
-            ("✦", "ساختن", "ساختن"), ("▤", "گنجینه", "گنجینه"),
+            ("🌐", "جهان ور دست", "جهان ور دست"), ("🧠", "یاور", "یاور"), ("✦", "ساختن", "ساختن"), ("▤", "گنجینه", "گنجینه"),
             ("◈", "اکسپلور", "اکسپلور"), ("🎮", "بازی‌ها", "بازی‌ها"), ("⌘", "آکادمی", "آکادمی"), ("⚙", "تنظیمات", "تنظیمات"),
         ]
         for symbol, label, target in nav_items:
@@ -2527,6 +2530,15 @@ def render_message_actions(index: int, message: dict[str, Any]) -> None:
 
 
 def render_chat_history() -> None:
+    st.markdown("""<style>
+    [data-testid="stChatMessage"]{border:1px solid rgba(218,170,83,.20)!important;border-radius:22px 22px 22px 7px!important;padding:14px 16px!important;margin:14px 0!important;background:linear-gradient(145deg,rgba(21,39,65,.94),rgba(11,22,39,.92))!important;box-shadow:0 8px 24px rgba(0,0,0,.12)!important;max-width:94%!important}
+    [data-testid="stChatMessage"] [data-testid="stMarkdownContainer"]{line-height:1.95!important;font-size:.98rem!important}
+    [data-testid="stChatMessage"]:has([data-testid="chatAvatarIcon-user"]){background:linear-gradient(145deg,rgba(55,77,108,.96),rgba(29,47,73,.95))!important;border-color:rgba(132,166,211,.34)!important;border-radius:22px 22px 7px 22px!important;margin-left:auto!important}
+    [data-testid="stChatMessage"] img{border-radius:14px!important}
+    [data-testid="stChatInput"]{border:1px solid rgba(218,170,83,.38)!important;border-radius:22px!important;background:rgba(12,24,42,.96)!important;box-shadow:0 8px 26px rgba(0,0,0,.18)!important}
+    [data-testid="stChatInput"] textarea{line-height:1.7!important}
+    @media(max-width:700px){[data-testid="stChatMessage"]{max-width:100%!important;padding:12px!important}}
+    </style>""", unsafe_allow_html=True)
     for index, message in enumerate(st.session_state.messages):
         role = message.get("role", "assistant")
         with st.chat_message(role):
@@ -2952,7 +2964,8 @@ def create_presentation_outline(source_text: str, title: str, audience: str,
 
 
 def build_pptx(data: dict[str, Any], theme: str, author: str,
-               image_bytes: Optional[dict[int, bytes]] = None) -> bytes:
+               image_bytes: Optional[dict[int, bytes]] = None,
+               title_font: str = "Vazirmatn", body_font: str = "Vazirmatn") -> bytes:
     """Build an editable 16:9 deck with consistent visual hierarchy, cards, imagery and notes."""
     content_slides = data.get("slides") or []
     if not content_slides:
@@ -2984,7 +2997,8 @@ def build_pptx(data: dict[str, Any], theme: str, author: str,
             shape.line.fill.background()
         return shape
     def add_text(slide, text, x, y, w, h, size, color, bold=False,
-                 align=PP_ALIGN.RIGHT, font_name="Vazirmatn"):
+                 align=PP_ALIGN.RIGHT, font_name=None):
+        font_name = font_name or body_font
         shape = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
         tf = shape.text_frame
         tf.clear()
@@ -3018,8 +3032,8 @@ def build_pptx(data: dict[str, Any], theme: str, author: str,
     fill_shape(slide, MSO_SHAPE.OVAL, 9.8, .15, 3.2, 3.2, card)
     fill_shape(slide, MSO_SHAPE.OVAL, 10.85, 4.8, 1.8, 1.8, accent)
     add_text(slide, "V A R D A S T  /  PRESENTATION", .9, .65, 7.0, .35, 10, accent, True, PP_ALIGN.LEFT)
-    add_text(slide, data.get("title", "ارائه ور دست"), .85, 2.0, 10.9, 1.45, 34, fg, True)
-    add_text(slide, data.get("subtitle", "ارائه‌ای ساختاریافته و قابل ویرایش"), .95, 3.55, 10.4, .75, 19, fg)
+    add_text(slide, data.get("title", "ارائه ور دست"), .85, 2.0, 10.9, 1.45, 34, fg, True, font_name=title_font)
+    add_text(slide, data.get("subtitle", "ارائه‌ای ساختاریافته و قابل ویرایش"), .95, 3.55, 10.4, .75, 19, fg, font_name=body_font)
     add_text(slide, author or CREATOR, .95, 5.85, 9.5, .45, 12, accent)
     add_text(slide, datetime.now().strftime("%Y-%m-%d"), .95, 6.55, 3.0, .3, 9, fg, False, PP_ALIGN.LEFT)
     slides = data.get("slides", [])
@@ -3029,7 +3043,7 @@ def build_pptx(data: dict[str, Any], theme: str, author: str,
         slide.background.fill.fore_color.rgb = RGBColor(*bg)
         fill_shape(slide, MSO_SHAPE.RECTANGLE, 0, 0, 13.333, .16, accent)
         add_text(slide, f"{index:02d}  /  {len(slides):02d}", .55, .35, 1.2, .3, 9, accent, True, PP_ALIGN.LEFT)
-        add_text(slide, item.get("title", ""), .72, .68, 11.95, .82, 25, fg, True)
+        add_text(slide, item.get("title", ""), .72, .68, 11.95, .82, 25, fg, True, font_name=title_font)
         fill_shape(slide, MSO_SHAPE.RECTANGLE, 11.7, 1.52, .78, .045, accent)
         bullets = item.get("bullets", []) or []
         has_image = bool(image_bytes and image_bytes.get(index))
@@ -3095,7 +3109,7 @@ def build_pptx(data: dict[str, Any], theme: str, author: str,
                     para._p.get_or_add_pPr().set("rtl", "1")
                 except Exception:
                     pass
-                para.font.name = "Vazirmatn"
+                para.font.name = body_font
                 para.font.size = Pt(18 if len(str(bullet)) < 150 else 15)
                 para.font.color.rgb = RGBColor(*fg)
                 para.space_after = Pt(15)
@@ -3110,7 +3124,7 @@ def build_pptx(data: dict[str, Any], theme: str, author: str,
         slide.background.fill.solid()
         slide.background.fill.fore_color.rgb = RGBColor(*bg)
         fill_shape(slide, MSO_SHAPE.RECTANGLE, 0, 0, 13.333, .16, accent)
-        add_text(slide, "منابع و مراجع", .7, .65, 12.0, .8, 26, fg, True)
+        add_text(slide, "منابع و مراجع", .7, .65, 12.0, .8, 26, fg, True, font_name=title_font)
         fill_shape(slide, MSO_SHAPE.ROUNDED_RECTANGLE, .62, 1.7, 12.05, 4.9, card)
         add_text(slide, "\n".join(f"•  {x}" for x in data["sources"][:15]),
                  .9, 1.95, 11.5, 4.35, 14, fg)
@@ -3400,6 +3414,15 @@ def render_presentation_studio() -> None:
             slide_count = st.slider("تعداد اسلایدهای محتوایی", 4, 18, 9, key="presentation_slide_count_full")
             theme = st.selectbox("قالب بصری", ["سرمه‌ای رسمی", "سبز آموزشی", "بنفش مدرن", "روشن مینیمال"], key="presentation_theme_full")
             image_style = st.selectbox("سبک تصاویر", ["واقع‌گرایانه", "سه‌بعدی", "تصویرسازی", "مینیمال", "آبرنگ", "سینمایی"], key="presentation_image_style_full")
+        st.markdown("#### 🔤 تنظیم فونت اسلایدها")
+        available_fonts = ["Vazirmatn", "Shabnam", "Sahel", "YekanBakh", "IRANSans", "Lalezar", "Noto Sans Arabic", "Arial", "Calibri", "Georgia", "Tahoma", "Times New Roman"]
+        font_c1, font_c2 = st.columns(2)
+        with font_c1:
+            title_font = st.selectbox("فونت عنوان‌ها", available_fonts, index=0, key="presentation_title_font")
+        with font_c2:
+            body_font = st.selectbox("فونت متن اسلایدها", available_fonts, index=0, key="presentation_body_font")
+        font_note = "برای نمایش دقیق فونت انتخابی، همان فونت باید روی دستگاهی که فایل پاورپوینت را باز می‌کند نصب باشد."
+        st.caption(font_note)
         custom_instructions = st.text_area("دستور طراحی اختصاصی", key="presentation_custom_instructions_full", height=90,
                                             placeholder="مثلاً متن کم، تصویر زیاد، مثال‌های کاربردی و مناسب ارائه ۱۰ دقیقه‌ای...")
         add_images = st.checkbox("امکان افزودن تصویر به اسلایدها", value=True, key="presentation_generate_images_full")
@@ -3546,7 +3569,9 @@ def render_presentation_studio() -> None:
         try:
             pptx_data = build_pptx(data, theme if 'theme' in locals() else "سرمه‌ای رسمی",
                                    author if 'author' in locals() else CREATOR,
-                                   st.session_state.get("presentation_images", {}))
+                                   st.session_state.get("presentation_images", {}),
+                                   title_font if 'title_font' in locals() else "Vazirmatn",
+                                   body_font if 'body_font' in locals() else "Vazirmatn")
             st.download_button("⬇️ دانلود PowerPoint قابل ویرایش", pptx_data,
                                safe_filename(data.get("title", "vardast_presentation"), "pptx"),
                                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
@@ -3852,7 +3877,9 @@ def handle_user_prompt(prompt: str, uploaded: Any = None, extra_text: str = "") 
             if "model" in msg and ("not found" in msg or "does not exist" in msg or "decommissioned" in msg):
                 st.error("مدل انتخاب‌شده در سرویس هوش مصنوعی در دسترس نیست؛ نام مدل و تنظیمات موتور انتخاب‌شده را بررسی کن.")
             else:
-                show_error("پاسخ‌گویی ور دست ناموفق بود", exc)
+                error_text = f"پاسخ‌گویی این پیام ناموفق بود. جزئیات خطا: {str(exc)[:500]}"
+                st.error(error_text)
+                st.session_state.messages.append({"role": "assistant", "content": error_text, "error": True})
 
 
 
@@ -6405,7 +6432,14 @@ def _record_game_score(game_name: str, score: int, details: str = "") -> None:
         st.session_state.vd_game_last_result = {"game": game_name, "score": int(score)}
         st.success(f"رکورد ثبت شد: {score} امتیاز")
     except Exception as exc:
-        show_error("ثبت رکورد ناموفق بود؛ SQL جدول بازی‌ها را اجرا کن", exc)
+        # Keep a usable in-session scoreboard if the optional remote leaderboard table is absent.
+        local_rows = st.session_state.setdefault("vd_local_game_scores", [])
+        local_rows.append({"game_key": game_name, "score": int(max(0, score)),
+                           "display_name": current_nickname() or "بازیکن",
+                           "created_at": datetime.now(timezone.utc).isoformat(),
+                           "details": str(details)[:240]})
+        st.session_state.vd_game_last_result = {"game": game_name, "score": int(max(0, score))}
+        st.warning("رکورد در همین نشست نگه‌داری شد؛ جدول آنلاین Supabase در دسترس نیست. برای رتبه‌بندی دائمی، جدول و دسترسی‌های موجود دیتابیس باید بررسی شوند.")
 
 def render_games_arcade() -> None:
     st.markdown('<div class="vd-eyebrow">VARDAST ARCADE</div><div class="vd-heading">بازی‌های ور دست</div>', unsafe_allow_html=True)
@@ -6691,7 +6725,16 @@ def render_games_arcade() -> None:
             else:
                 st.caption("هنوز رکوردی برای این بازی ثبت نشده است.")
         except Exception as game_lb_exc:
-            st.caption(f"دریافت جدول این بازی ممکن نشد: {str(game_lb_exc)[:180]}")
+            local_game_rows = [r for r in st.session_state.get("vd_local_game_scores", []) if r.get("game_key") == game]
+            if local_game_rows:
+                st.dataframe([{"بازیکن": r.get("display_name", "بازیکن"), "امتیاز": int(r.get("score") or 0)}
+                              for r in sorted(local_game_rows, key=lambda x: int(x.get("score") or 0), reverse=True)],
+                             use_container_width=True, hide_index=True)
+            else:
+                if "PGRST205" in str(game_lb_exc) or "user_game_scores" in str(game_lb_exc):
+                    st.warning("جدول آنلاین امتیازات در دیتابیس فعلی پیدا نشد. امتیازهای این نشست در جدول محلی نمایش داده می‌شوند؛ بدون بررسی دیتابیس، SQL خودکار اجرا نمی‌شود.")
+                else:
+                    st.caption("جدول آنلاین موقتاً در دسترس نیست؛ خطا: " + str(game_lb_exc)[:180])
     with st.expander("🌟 برترین بازیکنان همه بازی‌ها", expanded=True):
         try:
             all_rows = (supabase.table("user_game_scores").select("*")
@@ -6707,22 +6750,124 @@ def render_games_arcade() -> None:
             else:
                 st.caption("هنوز رکوردی ثبت نشده است.")
         except Exception as global_exc:
-            try:
-                own_rows = (supabase.table("user_game_scores").select("*")
-                            .eq("user_id", str(current_user_id()))
-                            .order("score", desc=True).limit(50).execute()).data or []
-                if own_rows:
-                    st.info("دسترسی عمومی رتبه‌بندی محدود است؛ رکوردهای خودت را نمایش می‌دهیم.")
-                    st.dataframe([{
-                        "رتبه شخصی": i + 1, "بازی": row.get("game_key") or "—",
-                        "امتیاز": int(row.get("score") or 0),
-                        "تاریخ": str(row.get("created_at") or "")[:10],
-                    } for i, row in enumerate(own_rows)], use_container_width=True, hide_index=True)
+            local_rows = st.session_state.get("vd_local_game_scores", [])
+            if local_rows:
+                local_sorted = sorted(local_rows, key=lambda row: int(row.get("score") or 0), reverse=True)[:50]
+                st.info("جدول آنلاین فعلاً در دسترس نیست؛ رکوردهای همین نشست نمایش داده می‌شوند.")
+                st.dataframe([{"رتبه": i+1, "بازیکن": row.get("display_name", "بازیکن"),
+                               "بازی": row.get("game_key", "—"), "امتیاز": int(row.get("score") or 0)}
+                              for i, row in enumerate(local_sorted)], use_container_width=True, hide_index=True)
+            else:
+                if "PGRST205" in str(global_exc) or "user_game_scores" in str(global_exc):
+                    st.warning("جدول رتبه‌بندی آنلاین در دیتابیس پیدا نشد. برای حفظ اطلاعات، SQL خودکار اجرا نمی‌شود؛ رکوردهای این نشست همچنان قابل مشاهده‌اند.")
                 else:
-                    st.caption(f"هنوز رکوردی برای نمایش نیست: {str(global_exc)[:180]}")
-            except Exception as own_exc:
-                st.error(f"خواندن جدول امتیازات ناموفق بود: {str(own_exc)[:220]}")
+                    st.caption("جدول آنلاین موقتاً در دسترس نیست؛ خطا: " + str(global_exc)[:180])
 
+
+# ============================================================
+# YAAVAR + VARDast WORLD
+# ============================================================
+def render_yaavar() -> None:
+    st.markdown('<div class="vd-eyebrow">VARDAST PERSONAL AGENT</div><div class="vd-heading">یاور</div>', unsafe_allow_html=True)
+    st.caption("دستیار شخصی برای فهم اسناد، مرتب‌کردن اطلاعات و پیش‌بردن کارهای چندمرحله‌ای.")
+    st.markdown("""<div class="vd-card"><b>از آشفتگی تا نتیجه</b><p>عکس برگه‌ها، PDF، فایل‌ها یا توضیحت را بده؛ یاور آن‌ها را بررسی می‌کند و خروجی منظم می‌سازد.</p></div>""", unsafe_allow_html=True)
+    task = st.selectbox("چه کاری انجام بدهیم؟", ["خواندن و مرتب‌کردن برگه‌های نامرتب", "استخراج متن و نکته‌های مهم", "ساخت جزوه و خلاصه آموزشی", "بررسی چند فایل و پیدا کردن ارتباط‌ها", "برنامه‌ریزی یک پروژه", "تحلیل تصویر یا نمودار", "ساخت گزارش و خروجی حرفه‌ای", "گفت‌وگوی آزاد با یاور"], key="yaavar_task")
+    user_request = st.text_area("توضیح یا خواسته‌ات", height=110, key="yaavar_request", placeholder="مثلاً این عکس‌ها از صفحات یک جزوه‌اند؛ ترتیبشان را تشخیص بده و یک جزوه مرتب بساز...")
+    uploads = st.file_uploader("فایل یا عکس‌ها را اضافه کن", type=["png", "jpg", "jpeg", "webp", "pdf", "txt", "md", "csv", "docx", "pptx", "xlsx"], accept_multiple_files=True, key="yaavar_uploads")
+    if uploads:
+        st.caption(f"{len(uploads)} فایل انتخاب شده است.")
+        for f in uploads[:8]:
+            st.caption(f"• {f.name} · {f.size/1024:.0f} KB")
+    if st.button("⚡ شروع کار یاور", type="primary", use_container_width=True, key="yaavar_run"):
+        if not user_request.strip() and not uploads:
+            st.warning("درخواستت را بنویس یا حداقل یک فایل اضافه کن.")
+        else:
+            extracted_parts=[]
+            image_files=[]
+            for f in (uploads or [])[:8]:
+                if f.type.startswith("image/"):
+                    image_files.append(f)
+                else:
+                    try:
+                        extracted_parts.append(f"\n\n--- فایل: {f.name} ---\n" + extract_uploaded_document(f))
+                    except Exception as ex:
+                        extracted_parts.append(f"\n\n[خواندن {f.name} ناموفق بود: {str(ex)[:160]}]")
+            combined="\n".join(extracted_parts)
+            image_file = None
+            if image_files:
+                try:
+                    from PIL import Image, ImageOps, ImageDraw
+                    thumbs=[]
+                    for image_upload in image_files[:6]:
+                        im=Image.open(io.BytesIO(image_upload.getvalue())).convert("RGB")
+                        im.thumbnail((900, 1100))
+                        canvas=Image.new("RGB", (920, 1160), "white")
+                        canvas.paste(im, ((920-im.width)//2, 35))
+                        ImageDraw.Draw(canvas).text((18, 10), image_upload.name[:70], fill="black")
+                        thumbs.append(canvas)
+                    cols=2
+                    rows=(len(thumbs)+cols-1)//cols
+                    sheet=Image.new("RGB", (cols*920, rows*1160), "#dddddd")
+                    for j,thumb in enumerate(thumbs): sheet.paste(thumb, ((j%cols)*920, (j//cols)*1160))
+                    buf=io.BytesIO(); sheet.save(buf, format="JPEG", quality=82, optimize=True)
+                    image_file=SimpleNamespace(getvalue=buf.getvalue, type="image/jpeg")
+                except Exception as image_prepare_exc:
+                    st.warning("ساخت پیش‌نمایش چندتصویری ممکن نشد؛ فقط متن فایل‌ها بررسی می‌شود: " + str(image_prepare_exc)[:120])
+            system_task = {
+                "خواندن و مرتب‌کردن برگه‌های نامرتب":"صفحات را بر اساس شماره صفحه، تیترها، پیوستگی متن و نشانه‌های محتوایی مرتب کن. اگر ترتیب قطعی نیست، میزان اطمینان را توضیح بده. متن ناخوانا را حدس نزن.",
+                "استخراج متن و نکته‌های مهم":"متن را دقیق استخراج کن، سپس نکته‌های کلیدی و اصطلاحات را دسته‌بندی کن.",
+                "ساخت جزوه و خلاصه آموزشی":"یک جزوه منظم با تیترها، تعریف‌ها، مثال‌ها و جمع‌بندی بساز؛ چیزی را از منبع جعل نکن.",
+                "بررسی چند فایل و پیدا کردن ارتباط‌ها":"فایل‌ها را مقایسه کن، اطلاعات مشترک و متناقض را جدا کن و به نام فایل اشاره کن.",
+                "برنامه‌ریزی یک پروژه":"هدف را به مراحل، خروجی هر مرحله، وابستگی‌ها و معیار تکمیل تقسیم کن.",
+                "تحلیل تصویر یا نمودار":"اجزای قابل مشاهده را توضیح بده و بین مشاهده و برداشت تفاوت بگذار.",
+                "ساخت گزارش و خروجی حرفه‌ای":"گزارش ساختاریافته با عنوان، خلاصه اجرایی، یافته‌ها و اقدامات بعدی بساز.",
+                "گفت‌وگوی آزاد با یاور":"به درخواست کاربر پاسخ دقیق و روشن بده."}.get(task, "")
+            prompt=f"نوع کار: {task}\nدستور تخصصی: {system_task}\nدرخواست کاربر: {user_request or 'محتوای فایل‌ها را بررسی کن.'}\nقواعد: اگر داده کافی نیست شفاف بگو؛ اطلاعات ساختگی نساز؛ خروجی را مرتب و قابل استفاده ارائه کن."
+            try:
+                with st.spinner("یاور در حال بررسی و آماده‌سازی نتیجه است..."):
+                    result=ask_ai(prompt, uploaded_image=image_file, extra_text=combined)
+                st.session_state.yaavar_last_result=result
+                st.session_state.yaavar_last_task=task
+            except Exception as exc:
+                show_error("اجرای یاور ناموفق بود", exc)
+    with st.expander("🧠 حافظه و پروژه‌های یاور", expanded=False):
+        st.caption("یادداشت‌های این بخش در نشست فعلی نگه‌داری می‌شوند؛ برای ذخیره دائمی باید اتصال حافظهٔ حساب فعال باشد.")
+        project_note = st.text_area("یادداشت پروژه", key="yaavar_project_note", height=90,
+                                    placeholder="هدف، تصمیم‌ها و قدم بعدی پروژه را بنویس...")
+        if st.button("افزودن یادداشت", key="yaavar_save_project_note"):
+            if project_note.strip():
+                st.session_state.setdefault("yaavar_project_notes", []).append({"text": project_note.strip(), "created_at": datetime.now(timezone.utc).isoformat()})
+                st.success("یادداشت به پروژه‌های این نشست اضافه شد.")
+        for note in st.session_state.get("yaavar_project_notes", [])[-8:]:
+            st.markdown("- " + str(note.get("text", "")))
+    if st.session_state.get("yaavar_last_result"):
+        st.markdown("### نتیجه یاور")
+        st.markdown(st.session_state.yaavar_last_result)
+        st.download_button("دریافت نتیجه به‌صورت متن", st.session_state.yaavar_last_result,
+                           file_name="vardast_yaavar_result.txt", mime="text/plain", use_container_width=True)
+
+
+def render_vardast_world() -> None:
+    st.markdown('<div class="vd-eyebrow">VARDAST WORLD</div><div class="vd-heading">جهان ور دست</div>', unsafe_allow_html=True)
+    st.caption("یک فضای یکپارچه برای یادگیری، ساختن، تحقیق و مدیریت پروژه.")
+    rooms=[("💬","اتاق گفتگو","گفتگو و دستیارهای هوشمند","چت"),
+           ("🧠","اتاق یاور","تحلیل اسناد و انجام کارهای چندمرحله‌ای","یاور"),
+           ("🎓","اتاق آموزش","آکادمی، آزمون و فلش‌کارت","آکادمی"),
+           ("💻","اتاق برنامه‌نویسی","ساخت و بررسی کد و وب‌سایت","ساختن"),
+           ("🔬","اتاق تحقیق","تحلیل فایل و پژوهش","ساختن"),
+           ("🎨","اتاق طراحی","تصویرسازی و ارائه","ساختن"),
+           ("📁","اتاق پروژه‌ها","فایل‌ها و آثار ذخیره‌شده","گنجینه"),
+           ("🏆","اتاق رقابت","بازی‌ها و امتیازات","بازی‌ها")]
+    cols=st.columns(2)
+    for i,(ico,name,desc,target) in enumerate(rooms):
+        with cols[i%2]:
+            with st.container(border=True):
+                st.markdown(f"### {ico} {name}")
+                st.caption(desc)
+                if st.button("ورود به اتاق", key=f"vd_world_room_{i}", use_container_width=True):
+                    st.session_state.vd_tab=target
+                    if target=="ساختن": st.session_state.vd_create_tool="استودیوی برنامه‌نویسی"
+                    st.rerun()
 
 
 # ============================================================
@@ -6730,7 +6875,7 @@ def render_games_arcade() -> None:
 # ============================================================
 def render_bottom_navigation() -> None:
     """Bottom navigation built from buttons to avoid stale radio widget state."""
-    items = [("⌂", "خانه"), ("▤", "چت"), ("＋", "ساختن"),
+    items = [("⌂", "خانه"), ("▤", "چت"), ("🌐", "جهان"), ("＋", "ساختن"),
              ("▥", "گنجینه"), ("◈", "اکسپلور"), ("🎮", "بازی‌ها"), ("♧", "آکادمی"), ("⚙", "تنظیمات")]
     current = st.session_state.get("vd_tab", "خانه")
     with st.container(key="vd_bottom_nav"):
@@ -6742,7 +6887,7 @@ def render_bottom_navigation() -> None:
                     type="primary" if current == target else "secondary",
                     use_container_width=True,
                 ):
-                    st.session_state.vd_tab = target
+                    st.session_state.vd_tab = ("جهان ور دست" if target == "جهان" else target)
                     st.rerun()
 
 
@@ -6979,24 +7124,16 @@ def render_chat_workspace() -> None:
                 regenerate_answer()
     render_chat_history()
     st.markdown("### پیام جدید")
-    with st.form("vd_chat_composer_form", clear_on_submit=True):
-        prompt = st.text_area(
-            "متن پیام", placeholder="پیامت را اینجا بنویس...",
-            height=105, key="vd_chat_composer_text", label_visibility="collapsed",
-        )
-        send = st.form_submit_button("ارسال پیام  ➤", use_container_width=True, type="primary")
     uploaded, extra_text = render_file_panel()
     render_voice_panel()
-    if send:
-        if not prompt.strip():
-            st.warning("اول متن پیامت را بنویس.")
-        else:
-            ctx = knowledge_context_for_query(prompt)
-            extra = extra_text or ""
-            if ctx:
-                extra += "\\n\\n---\\nمنابع گنجینه دانش:\\n" + ctx
-            handle_user_prompt(prompt.strip(), uploaded, extra)
-            safe_rerun()
+    prompt = st.chat_input("پیامت را برای ور دست بنویس…", key="vd_chat_composer_input")
+    if prompt:
+        ctx = knowledge_context_for_query(prompt)
+        extra = extra_text or ""
+        if ctx:
+            extra += "\n\n---\nمنابع گنجینه دانش:\n" + ctx
+        handle_user_prompt(prompt.strip(), uploaded, extra)
+        safe_rerun()
 
 
 
@@ -7491,6 +7628,10 @@ def main() -> None:
         render_home_workspace(); return
     if tab=="چت":
         render_chat_workspace(); return
+    if tab=="جهان ور دست":
+        render_vardast_world(); return
+    if tab=="یاور":
+        render_yaavar(); return
     if tab=="ساختن":
         render_create_workspace(); return
     if tab=="گنجینه":
