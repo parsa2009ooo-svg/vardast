@@ -75,7 +75,7 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 APP_NAME = "ور دست"
-APP_VERSION = "Vardast 7.3 | Mobile Chat + Gallery + Arcade"
+APP_VERSION = "Vardast 7.4 | Yavar + World + AI Recovery + PPT Fonts"
 CREATOR = "سید محمد پارسا حسینی"
 MAX_PDF_BYTES = 30 * 1024 * 1024
 MAX_TEXT_BYTES = 20 * 1024 * 1024
@@ -178,7 +178,7 @@ html,body,[class*="css"] {font-family:'Vazirmatn','IRANSans',Tahoma,Arial,sans-s
    linear-gradient(rgba(8,13,24,.88),rgba(8,13,24,.95));
  background-size:cover;background-position:center;background-attachment:scroll;
 }
-.block-container {max-width:1460px;padding-top:1.35rem;padding-bottom:2rem;}
+.block-container {max-width:1460px;padding-top:1.35rem;padding-bottom:8rem;}
 .hero {
  border:1px solid rgba(168,195,245,.22)!important;border-radius:26px!important;
  padding:1.65rem 1.8rem!important;margin-bottom:1.25rem!important;
@@ -244,20 +244,35 @@ div[data-testid="stMetric"] {
  background:rgba(75,126,207,.14);color:#dceaff;border-radius:999px;
  padding:.3rem .75rem;font-size:.78rem;
 }
-/* Compact top navigation: never overlays the chat composer. */
-.st-key-vd_top_nav{margin:0 0 16px;padding:8px 9px;border:1px solid rgba(168,198,245,.18);
- border-radius:18px 13px 20px 12px;background:linear-gradient(120deg,rgba(17,29,49,.92),rgba(27,45,73,.90));
- box-shadow:0 8px 22px rgba(0,0,0,.14)}
-.st-key-vd_top_nav [data-testid="stHorizontalBlock"]{gap:7px!important;margin-bottom:5px}
-.st-key-vd_top_nav [data-testid="column"]{min-width:0!important;padding:0!important}
-.st-key-vd_top_nav button{min-height:43px!important;padding:5px 3px!important;border-radius:13px 10px 15px 9px!important;
- border:1px solid rgba(166,194,235,.14)!important;background:rgba(255,255,255,.035)!important;
- color:#d8e5f8!important;font-size:clamp(.68rem,2.1vw,.82rem)!important;font-weight:700!important;white-space:nowrap!important}
-.st-key-vd_top_nav button[kind="primary"]{background:linear-gradient(140deg,#e9bd69,#bd8738)!important;
- color:#17263d!important;border-color:rgba(255,224,158,.7)!important;box-shadow:0 4px 13px rgba(204,151,62,.2)!important}
-.st-key-vd_top_nav button:hover{transform:translateY(-1px);border-color:rgba(225,186,111,.5)!important}
-@media(max-width:600px){.st-key-vd_top_nav{padding:7px 6px;margin-bottom:12px}
- .st-key-vd_top_nav button{min-height:39px!important;font-size:.69rem!important;padding:4px 1px!important}}
+/* Floating, centered bottom navigation */
+div[class*="st-key-vd_bottom_nav"] {
+ position:fixed!important;bottom:calc(12px + env(safe-area-inset-bottom))!important;
+ left:50%!important;right:auto!important;transform:translateX(-50%);
+ width:min( min(980px, calc(100vw - 28px)), 980px)!important;
+ z-index:9999!important;box-sizing:border-box;
+ padding:8px 10px!important;border:1px solid rgba(168,198,245,.24)!important;
+ border-radius:24px!important;
+ background:linear-gradient(135deg,rgba(17,27,46,.94),rgba(25,43,70,.91))!important;
+ -webkit-backdrop-filter:blur(22px);backdrop-filter:blur(22px);
+ box-shadow:0 12px 38px rgba(0,0,0,.42),inset 0 1px rgba(255,255,255,.07)!important;
+}
+div[class*="st-key-vd_bottom_nav"] [data-testid="stHorizontalBlock"]{gap:5px!important;align-items:center}
+div[class*="st-key-vd_bottom_nav"] [data-testid="column"]{min-width:0!important;padding:0!important}
+div[class*="st-key-vd_bottom_nav"] button {
+ min-height:48px!important;height:48px!important;padding:5px 2px!important;
+ border:1px solid transparent!important;border-radius:16px!important;
+ background:transparent!important;box-shadow:none!important;
+ color:#c7d5eb!important;font-size:clamp(.62rem,1.8vw,.78rem)!important;
+ line-height:1.35!important;white-space:pre-line!important;
+ transition:background .16s ease,border-color .16s ease,transform .16s ease!important;
+}
+div[class*="st-key-vd_bottom_nav"] button[kind="primary"] {
+ background:linear-gradient(145deg,#315f9d,#244675)!important;
+ border-color:rgba(155,197,255,.42)!important;color:#fff!important;
+ box-shadow:0 5px 16px rgba(39,104,181,.28),inset 0 1px rgba(255,255,255,.13)!important;
+}
+div[class*="st-key-vd_bottom_nav"] button:hover{border-color:rgba(155,197,255,.3)!important;transform:translateY(-1px)}
+div[class*="st-key-vd_bottom_nav"] [data-testid="stMarkdownContainer"] p{margin:0}
 hr {border-color:rgba(165,188,225,.14)!important}
 
 small,.small-muted {color:var(--vd-muted)}
@@ -307,7 +322,7 @@ background:linear-gradient(145deg,rgba(30,47,76,.96),rgba(17,29,49,.97));box-sha
  border-radius:999px;padding:3px 7px;background:rgba(205,151,57,.09);white-space:nowrap}
 .vd-sidebar-user{display:flex;align-items:center;gap:8px;padding:9px 11px;margin-bottom:12px;border-radius:12px 18px 12px 16px;background:rgba(255,255,255,.045);font-size:.74rem;color:#c9d6e9;overflow-wrap:anywhere}
 .vd-online-dot{width:7px;height:7px;border-radius:50%;background:#54d7a1;box-shadow:0 0 9px rgba(84,215,161,.7);flex:0 0 7px}.vd-side-label{font-size:.68rem;color:#8298b9;letter-spacing:.08em;margin:8px 4px}
-div[data-testid="stSidebar"] .stButton>button{justify-content:flex-start;text-align:right;border-radius:12px 17px 11px 16px!important;min-height:2.25rem!important;font-size:.82rem!important;background:rgba(255,255,255,.035)!important;border-color:rgba(174,199,235,.08)!important}
+div[data-testid="stSidebar"] .stButton>button{justify-content:flex-start;text-align:right;border-radius:13px 18px 12px 17px!important;min-height:2.75rem!important;font-size:.84rem!important;font-weight:700!important;background:linear-gradient(145deg,rgba(43,70,111,.88),rgba(27,47,77,.94))!important;border:1px solid rgba(145,177,225,.25)!important;color:#e3edff!important;box-shadow:0 4px 12px rgba(0,0,0,.15),inset 0 1px rgba(255,255,255,.07)!important}
 div[data-testid="stSidebar"] .stButton>button[kind="primary"]{background:linear-gradient(110deg,rgba(53,99,164,.75),rgba(42,72,118,.72))!important;border-color:rgba(136,183,247,.25)!important}
 .vd-auth-shell{text-align:center;padding:22px 14px 18px;margin:0 auto 15px;max-width:560px;border-radius:34px 18px 30px 16px;background:radial-gradient(circle at 50% 0,rgba(77,139,220,.24),transparent 50%),linear-gradient(145deg,rgba(25,39,67,.94),rgba(15,25,43,.96));border:1px solid rgba(160,194,242,.18)}
 .vd-auth-orb{margin:0 auto 9px;display:grid;place-items:center;width:48px;height:48px;border-radius:18px 12px 18px 12px;background:linear-gradient(145deg,#5689d2,#274a80);font-size:1.4rem;box-shadow:0 8px 22px rgba(42,100,180,.3)}
@@ -354,11 +369,11 @@ def get_ai_client(provider: str = AI_PROVIDER) -> Optional[OpenAI]:
 def _retryable_ai_error(exc: Exception) -> bool:
     """Fallback only for transient transport/service failures, not bad credentials."""
     status = getattr(exc, "status_code", None) or getattr(exc, "status", None)
-    if isinstance(status, int) and (status in {408, 409, 425, 429} or status >= 500):
+    if isinstance(status, int) and (status in {402, 408, 409, 425, 429} or status >= 500):
         return True
     name = type(exc).__name__.lower()
     return any(token in name for token in (
-        "timeout", "connection", "ratelimit", "internalserver", "serviceunavailable",
+        "timeout", "connection", "ratelimit", "internalserver", "serviceunavailable", "insufficient_quota", "billing",
     ))
 
 
@@ -951,10 +966,7 @@ def create_new_chat() -> None:
 
 
 def save_message(role: str, content: str) -> Optional[str]:
-    # Local fallback chats must never attempt to insert a synthetic local-* id into Supabase.
-    if (not db_ready() or not st.session_state.active_chat
-            or st.session_state.get("_vd_local_chat")
-            or str(st.session_state.active_chat).startswith("local-")):
+    if not db_ready() or not st.session_state.active_chat:
         return None
     try:
         result = supabase.table("messages").insert({
@@ -2312,19 +2324,21 @@ def _invalidate_daily_quota_cache() -> None:
 def daily_quota_badges_html() -> str:
     image_used = _daily_quota_used("image_daily_usage")
     ppt_used = _daily_quota_used("presentation_daily_usage")
+    video_used = _daily_quota_used("video_daily_usage")
     image_left = max(0, IMAGE_DAILY_USER_LIMIT - image_used) if image_used is not None else None
     ppt_left = max(0, 1 - ppt_used) if ppt_used is not None else None
-    image_value = str(image_left) if image_left is not None else "—"
-    ppt_value = str(ppt_left) if ppt_left is not None else "—"
-    return (
-        '<div class="vd-quota-wrap">'
-        '<div class="vd-quota-card"><div class="vd-quota-icon">✦</div>'
-        f'<div class="vd-quota-copy"><span>اعتبار تصویر</span><b>{image_value}<small> / {IMAGE_DAILY_USER_LIMIT}</small></b></div>'
-        '<em>روزانه</em></div>'
-        '<div class="vd-quota-card"><div class="vd-quota-icon vd-quota-ppt">▤</div>'
-        f'<div class="vd-quota-copy"><span>اعتبار پاورپوینت</span><b>{ppt_value}<small> / ۱</small></b></div>'
-        '<em>روزانه</em></div></div>'
-    )
+    video_left = max(0, 1 - video_used) if video_used is not None else None
+    def val(x): return str(x) if x is not None else "—"
+    cards = [
+        ("✦", "اعتبار تصویر", val(image_left), str(IMAGE_DAILY_USER_LIMIT), ""),
+        ("▤", "اعتبار پاورپوینت", val(ppt_left), "۱", "vd-quota-ppt"),
+        ("▶", "اعتبار ویدئو", val(video_left), "۱", "vd-quota-video"),
+    ]
+    html = ['<div class="vd-quota-wrap">']
+    for icon, label, left, limit, cls in cards:
+        html.append(f'<div class="vd-quota-card"><div class="vd-quota-icon {cls}">{icon}</div><div class="vd-quota-copy"><span>{label}</span><b>{left}<small> / {limit}</small></b></div><em>روزانه</em></div>')
+    html.append('</div>')
+    return ''.join(html)
 
 
 def reserve_daily_presentation_slot() -> None:
@@ -2373,7 +2387,8 @@ def render_sidebar() -> None:
         st.markdown('<div class="vd-side-label">فضای کاری</div>', unsafe_allow_html=True)
         nav_items = [
             ("⌂", "خانه", "خانه"), ("◌", "گفتگو", "چت"),
-            ("🌐", "جهان ور دست", "جهان ور دست"), ("🧠", "یاور", "یاور"), ("✦", "ساختن", "ساختن"), ("▤", "گنجینه", "گنجینه"),
+            ("🧠", "یاور", "یاور"), ("🌍", "جهان ور دست", "جهان"),
+            ("✦", "ساختن", "ساختن"), ("▤", "گنجینه", "گنجینه"),
             ("◈", "اکسپلور", "اکسپلور"), ("🎮", "بازی‌ها", "بازی‌ها"), ("⌘", "آکادمی", "آکادمی"), ("⚙", "تنظیمات", "تنظیمات"),
         ]
         for symbol, label, target in nav_items:
@@ -2515,15 +2530,6 @@ def render_message_actions(index: int, message: dict[str, Any]) -> None:
 
 
 def render_chat_history() -> None:
-    st.markdown("""<style>
-    [data-testid="stChatMessage"]{border:1px solid rgba(218,170,83,.20)!important;border-radius:22px 22px 22px 7px!important;padding:14px 16px!important;margin:14px 0!important;background:linear-gradient(145deg,rgba(21,39,65,.94),rgba(11,22,39,.92))!important;box-shadow:0 8px 24px rgba(0,0,0,.12)!important;max-width:94%!important}
-    [data-testid="stChatMessage"] [data-testid="stMarkdownContainer"]{line-height:1.95!important;font-size:.98rem!important}
-    [data-testid="stChatMessage"]:has([data-testid="chatAvatarIcon-user"]){background:linear-gradient(145deg,rgba(55,77,108,.96),rgba(29,47,73,.95))!important;border-color:rgba(132,166,211,.34)!important;border-radius:22px 22px 7px 22px!important;margin-left:auto!important}
-    [data-testid="stChatMessage"] img{border-radius:14px!important}
-    [data-testid="stChatInput"]{border:1px solid rgba(218,170,83,.38)!important;border-radius:22px!important;background:rgba(12,24,42,.96)!important;box-shadow:0 8px 26px rgba(0,0,0,.18)!important}
-    [data-testid="stChatInput"] textarea{line-height:1.7!important}
-    @media(max-width:700px){[data-testid="stChatMessage"]{max-width:100%!important;padding:12px!important}}
-    </style>""", unsafe_allow_html=True)
     for index, message in enumerate(st.session_state.messages):
         role = message.get("role", "assistant")
         with st.chat_message(role):
@@ -3018,7 +3024,7 @@ def build_pptx(data: dict[str, Any], theme: str, author: str,
     fill_shape(slide, MSO_SHAPE.OVAL, 10.85, 4.8, 1.8, 1.8, accent)
     add_text(slide, "V A R D A S T  /  PRESENTATION", .9, .65, 7.0, .35, 10, accent, True, PP_ALIGN.LEFT)
     add_text(slide, data.get("title", "ارائه ور دست"), .85, 2.0, 10.9, 1.45, 34, fg, True, font_name=title_font)
-    add_text(slide, data.get("subtitle", "ارائه‌ای ساختاریافته و قابل ویرایش"), .95, 3.55, 10.4, .75, 19, fg, font_name=body_font)
+    add_text(slide, data.get("subtitle", "ارائه‌ای ساختاریافته و قابل ویرایش"), .95, 3.55, 10.4, .75, 19, fg)
     add_text(slide, author or CREATOR, .95, 5.85, 9.5, .45, 12, accent)
     add_text(slide, datetime.now().strftime("%Y-%m-%d"), .95, 6.55, 3.0, .3, 9, fg, False, PP_ALIGN.LEFT)
     slides = data.get("slides", [])
@@ -3094,7 +3100,7 @@ def build_pptx(data: dict[str, Any], theme: str, author: str,
                     para._p.get_or_add_pPr().set("rtl", "1")
                 except Exception:
                     pass
-                para.font.name = body_font
+                para.font.name = "Vazirmatn"
                 para.font.size = Pt(18 if len(str(bullet)) < 150 else 15)
                 para.font.color.rgb = RGBColor(*fg)
                 para.space_after = Pt(15)
@@ -3109,7 +3115,7 @@ def build_pptx(data: dict[str, Any], theme: str, author: str,
         slide.background.fill.solid()
         slide.background.fill.fore_color.rgb = RGBColor(*bg)
         fill_shape(slide, MSO_SHAPE.RECTANGLE, 0, 0, 13.333, .16, accent)
-        add_text(slide, "منابع و مراجع", .7, .65, 12.0, .8, 26, fg, True, font_name=title_font)
+        add_text(slide, "منابع و مراجع", .7, .65, 12.0, .8, 26, fg, True)
         fill_shape(slide, MSO_SHAPE.ROUNDED_RECTANGLE, .62, 1.7, 12.05, 4.9, card)
         add_text(slide, "\n".join(f"•  {x}" for x in data["sources"][:15]),
                  .9, 1.95, 11.5, 4.35, 14, fg)
@@ -3399,15 +3405,13 @@ def render_presentation_studio() -> None:
             slide_count = st.slider("تعداد اسلایدهای محتوایی", 4, 18, 9, key="presentation_slide_count_full")
             theme = st.selectbox("قالب بصری", ["سرمه‌ای رسمی", "سبز آموزشی", "بنفش مدرن", "روشن مینیمال"], key="presentation_theme_full")
             image_style = st.selectbox("سبک تصاویر", ["واقع‌گرایانه", "سه‌بعدی", "تصویرسازی", "مینیمال", "آبرنگ", "سینمایی"], key="presentation_image_style_full")
-        st.markdown("#### 🔤 تنظیم فونت اسلایدها")
-        available_fonts = ["Vazirmatn", "Shabnam", "Sahel", "YekanBakh", "IRANSans", "Lalezar", "Noto Sans Arabic", "Arial", "Calibri", "Georgia", "Tahoma", "Times New Roman"]
-        font_c1, font_c2 = st.columns(2)
-        with font_c1:
-            title_font = st.selectbox("فونت عنوان‌ها", available_fonts, index=0, key="presentation_title_font")
-        with font_c2:
-            body_font = st.selectbox("فونت متن اسلایدها", available_fonts, index=0, key="presentation_body_font")
-        font_note = "برای نمایش دقیق فونت انتخابی، همان فونت باید روی دستگاهی که فایل پاورپوینت را باز می‌کند نصب باشد."
-        st.caption(font_note)
+        available_fonts = ["Vazirmatn", "Shabnam", "Sahel", "Yekan Bakh", "IRANSans", "Lalezar", "Noto Sans", "Arial", "Calibri", "Georgia", "Tahoma"]
+        f1, f2 = st.columns(2)
+        with f1:
+            title_font_choice = st.selectbox("فونت عنوان اسلایدها", available_fonts, index=0, key="presentation_title_font")
+        with f2:
+            body_font_choice = st.selectbox("فونت متن اسلایدها", available_fonts, index=0, key="presentation_body_font")
+        st.caption("فونت انتخاب‌شده در فایل پاورپوینت تنظیم می‌شود؛ برای نمایش دقیق، فونت باید روی دستگاه بازکننده نصب باشد.")
         custom_instructions = st.text_area("دستور طراحی اختصاصی", key="presentation_custom_instructions_full", height=90,
                                             placeholder="مثلاً متن کم، تصویر زیاد، مثال‌های کاربردی و مناسب ارائه ۱۰ دقیقه‌ای...")
         add_images = st.checkbox("امکان افزودن تصویر به اسلایدها", value=True, key="presentation_generate_images_full")
@@ -3555,8 +3559,8 @@ def render_presentation_studio() -> None:
             pptx_data = build_pptx(data, theme if 'theme' in locals() else "سرمه‌ای رسمی",
                                    author if 'author' in locals() else CREATOR,
                                    st.session_state.get("presentation_images", {}),
-                                   title_font if 'title_font' in locals() else "Vazirmatn",
-                                   body_font if 'body_font' in locals() else "Vazirmatn")
+                                   st.session_state.get("presentation_title_font", "Vazirmatn"),
+                                   st.session_state.get("presentation_body_font", "Vazirmatn"))
             st.download_button("⬇️ دانلود PowerPoint قابل ویرایش", pptx_data,
                                safe_filename(data.get("title", "vardast_presentation"), "pptx"),
                                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
@@ -3859,12 +3863,13 @@ def handle_user_prompt(prompt: str, uploaded: Any = None, extra_text: str = "") 
         except Exception as exc:
             thinking.empty()
             msg = str(exc).lower()
-            if "model" in msg and ("not found" in msg or "does not exist" in msg or "decommissioned" in msg):
-                st.error("مدل انتخاب‌شده در سرویس هوش مصنوعی در دسترس نیست؛ نام مدل و تنظیمات موتور انتخاب‌شده را بررسی کن.")
+            status = getattr(exc, "status_code", None) or getattr(exc, "status", None)
+            if status == 402 or "insufficient" in msg or "balance" in msg or "quota" in msg:
+                st.error("اعتبار موتور اصلی کافی نیست و سرویس پشتیبان هم پاسخ نداده است. در Render کلید معتبر GROQ_API_KEY و نام مدل GROQ_MODEL را بررسی کن؛ پیام تو در تاریخچه باقی مانده و می‌توانی پس از فعال‌شدن سرویس دوباره پاسخ را تولید کنی.")
+            elif "model" in msg and ("not found" in msg or "does not exist" in msg or "decommissioned" in msg):
+                st.error("مدل انتخاب‌شده در دسترس نیست؛ نام مدل و تنظیمات موتورهای اصلی و پشتیبان را در Render بررسی کن.")
             else:
-                error_text = f"پاسخ‌گویی این پیام ناموفق بود. جزئیات خطا: {str(exc)[:500]}"
-                st.error(error_text)
-                st.session_state.messages.append({"role": "assistant", "content": error_text, "error": True})
+                show_error("پاسخ‌گویی ور دست ناموفق بود", exc)
 
 
 
@@ -6406,7 +6411,11 @@ GAME_QUESTIONS["چیستان"].extend([
 WORD_PUZZLES = [("ر ا ی ا ن ه", "رایانه"), ("ک ت ا ب", "کتاب"), ("م ا د ر", "مادر"), ("د ر خ ت", "درخت")]
 def _record_game_score(game_name: str, score: int, details: str = "") -> None:
     if not db_ready():
-        st.warning("برای ثبت رکورد و جدول رتبه‌بندی باید وارد حساب شوی.")
+        st.session_state.setdefault("vd_local_game_scores", []).append({
+            "display_name": current_nickname() or "بازیکن", "game_key": game_name,
+            "score": int(max(0, score)), "created_at": datetime.now(timezone.utc).isoformat()
+        })
+        st.info("رکورد در همین نشست ذخیره شد؛ برای ماندگاری و رتبه‌بندی آنلاین، اتصال حساب لازم است.")
         return
     try:
         supabase.table("user_game_scores").insert({
@@ -6417,14 +6426,11 @@ def _record_game_score(game_name: str, score: int, details: str = "") -> None:
         st.session_state.vd_game_last_result = {"game": game_name, "score": int(score)}
         st.success(f"رکورد ثبت شد: {score} امتیاز")
     except Exception as exc:
-        # Keep a usable in-session scoreboard if the optional remote leaderboard table is absent.
-        local_rows = st.session_state.setdefault("vd_local_game_scores", [])
-        local_rows.append({"game_key": game_name, "score": int(max(0, score)),
-                           "display_name": current_nickname() or "بازیکن",
-                           "created_at": datetime.now(timezone.utc).isoformat(),
-                           "details": str(details)[:240]})
-        st.session_state.vd_game_last_result = {"game": game_name, "score": int(max(0, score))}
-        st.warning("رکورد در همین نشست نگه‌داری شد؛ جدول آنلاین Supabase در دسترس نیست. برای رتبه‌بندی دائمی، جدول و دسترسی‌های موجود دیتابیس باید بررسی شوند.")
+        st.session_state.setdefault("vd_local_game_scores", []).append({
+            "display_name": current_nickname() or "بازیکن", "game_key": game_name,
+            "score": int(max(0, score)), "created_at": datetime.now(timezone.utc).isoformat()
+        })
+        st.warning("ثبت آنلاین امتیاز در دسترس نیست؛ رکورد در همین نشست نگه داشته شد. برای رتبه‌بندی دائمی، جدول موجود Supabase باید در دسترس باشد.")
 
 def render_games_arcade() -> None:
     st.markdown('<div class="vd-eyebrow">VARDAST ARCADE</div><div class="vd-heading">بازی‌های ور دست</div>', unsafe_allow_html=True)
@@ -6710,16 +6716,7 @@ def render_games_arcade() -> None:
             else:
                 st.caption("هنوز رکوردی برای این بازی ثبت نشده است.")
         except Exception as game_lb_exc:
-            local_game_rows = [r for r in st.session_state.get("vd_local_game_scores", []) if r.get("game_key") == game]
-            if local_game_rows:
-                st.dataframe([{"بازیکن": r.get("display_name", "بازیکن"), "امتیاز": int(r.get("score") or 0)}
-                              for r in sorted(local_game_rows, key=lambda x: int(x.get("score") or 0), reverse=True)],
-                             use_container_width=True, hide_index=True)
-            else:
-                if "PGRST205" in str(game_lb_exc) or "user_game_scores" in str(game_lb_exc):
-                    st.warning("جدول آنلاین امتیازات در دیتابیس فعلی پیدا نشد. امتیازهای این نشست در جدول محلی نمایش داده می‌شوند؛ بدون بررسی دیتابیس، SQL خودکار اجرا نمی‌شود.")
-                else:
-                    st.caption("جدول آنلاین موقتاً در دسترس نیست؛ خطا: " + str(game_lb_exc)[:180])
+            st.caption(f"دریافت جدول این بازی ممکن نشد: {str(game_lb_exc)[:180]}")
     with st.expander("🌟 برترین بازیکنان همه بازی‌ها", expanded=True):
         try:
             all_rows = (supabase.table("user_game_scores").select("*")
@@ -6737,144 +6734,50 @@ def render_games_arcade() -> None:
         except Exception as global_exc:
             local_rows = st.session_state.get("vd_local_game_scores", [])
             if local_rows:
-                local_sorted = sorted(local_rows, key=lambda row: int(row.get("score") or 0), reverse=True)[:50]
-                st.info("جدول آنلاین فعلاً در دسترس نیست؛ رکوردهای همین نشست نمایش داده می‌شوند.")
-                st.dataframe([{"رتبه": i+1, "بازیکن": row.get("display_name", "بازیکن"),
-                               "بازی": row.get("game_key", "—"), "امتیاز": int(row.get("score") or 0)}
-                              for i, row in enumerate(local_sorted)], use_container_width=True, hide_index=True)
-            else:
-                if "PGRST205" in str(global_exc) or "user_game_scores" in str(global_exc):
-                    st.warning("جدول رتبه‌بندی آنلاین در دیتابیس پیدا نشد. برای حفظ اطلاعات، SQL خودکار اجرا نمی‌شود؛ رکوردهای این نشست همچنان قابل مشاهده‌اند.")
-                else:
-                    st.caption("جدول آنلاین موقتاً در دسترس نیست؛ خطا: " + str(global_exc)[:180])
-
-
-# ============================================================
-# YAAVAR + VARDast WORLD
-# ============================================================
-def render_yaavar() -> None:
-    st.markdown('<div class="vd-eyebrow">VARDAST PERSONAL AGENT</div><div class="vd-heading">یاور</div>', unsafe_allow_html=True)
-    st.caption("دستیار شخصی برای فهم اسناد، مرتب‌کردن اطلاعات و پیش‌بردن کارهای چندمرحله‌ای.")
-    st.markdown("""<div class="vd-card"><b>از آشفتگی تا نتیجه</b><p>عکس برگه‌ها، PDF، فایل‌ها یا توضیحت را بده؛ یاور آن‌ها را بررسی می‌کند و خروجی منظم می‌سازد.</p></div>""", unsafe_allow_html=True)
-    task = st.selectbox("چه کاری انجام بدهیم؟", ["خواندن و مرتب‌کردن برگه‌های نامرتب", "استخراج متن و نکته‌های مهم", "ساخت جزوه و خلاصه آموزشی", "بررسی چند فایل و پیدا کردن ارتباط‌ها", "برنامه‌ریزی یک پروژه", "تحلیل تصویر یا نمودار", "ساخت گزارش و خروجی حرفه‌ای", "گفت‌وگوی آزاد با یاور"], key="yaavar_task")
-    user_request = st.text_area("توضیح یا خواسته‌ات", height=110, key="yaavar_request", placeholder="مثلاً این عکس‌ها از صفحات یک جزوه‌اند؛ ترتیبشان را تشخیص بده و یک جزوه مرتب بساز...")
-    uploads = st.file_uploader("فایل یا عکس‌ها را اضافه کن", type=["png", "jpg", "jpeg", "webp", "pdf", "txt", "md", "csv", "docx", "pptx", "xlsx"], accept_multiple_files=True, key="yaavar_uploads")
-    if uploads:
-        st.caption(f"{len(uploads)} فایل انتخاب شده است.")
-        for f in uploads[:8]:
-            st.caption(f"• {f.name} · {f.size/1024:.0f} KB")
-    if st.button("⚡ شروع کار یاور", type="primary", use_container_width=True, key="yaavar_run"):
-        if not user_request.strip() and not uploads:
-            st.warning("درخواستت را بنویس یا حداقل یک فایل اضافه کن.")
-        else:
-            extracted_parts=[]
-            image_files=[]
-            for f in (uploads or [])[:8]:
-                if f.type.startswith("image/"):
-                    image_files.append(f)
-                else:
-                    try:
-                        extracted_parts.append(f"\n\n--- فایل: {f.name} ---\n" + extract_uploaded_document(f))
-                    except Exception as ex:
-                        extracted_parts.append(f"\n\n[خواندن {f.name} ناموفق بود: {str(ex)[:160]}]")
-            combined="\n".join(extracted_parts)
-            image_file = None
-            if image_files:
-                try:
-                    from PIL import Image, ImageOps, ImageDraw
-                    thumbs=[]
-                    for image_upload in image_files[:6]:
-                        im=Image.open(io.BytesIO(image_upload.getvalue())).convert("RGB")
-                        im.thumbnail((900, 1100))
-                        canvas=Image.new("RGB", (920, 1160), "white")
-                        canvas.paste(im, ((920-im.width)//2, 35))
-                        ImageDraw.Draw(canvas).text((18, 10), image_upload.name[:70], fill="black")
-                        thumbs.append(canvas)
-                    cols=2
-                    rows=(len(thumbs)+cols-1)//cols
-                    sheet=Image.new("RGB", (cols*920, rows*1160), "#dddddd")
-                    for j,thumb in enumerate(thumbs): sheet.paste(thumb, ((j%cols)*920, (j//cols)*1160))
-                    buf=io.BytesIO(); sheet.save(buf, format="JPEG", quality=82, optimize=True)
-                    image_file=SimpleNamespace(getvalue=buf.getvalue, type="image/jpeg")
-                except Exception as image_prepare_exc:
-                    st.warning("ساخت پیش‌نمایش چندتصویری ممکن نشد؛ فقط متن فایل‌ها بررسی می‌شود: " + str(image_prepare_exc)[:120])
-            system_task = {
-                "خواندن و مرتب‌کردن برگه‌های نامرتب":"صفحات را بر اساس شماره صفحه، تیترها، پیوستگی متن و نشانه‌های محتوایی مرتب کن. اگر ترتیب قطعی نیست، میزان اطمینان را توضیح بده. متن ناخوانا را حدس نزن.",
-                "استخراج متن و نکته‌های مهم":"متن را دقیق استخراج کن، سپس نکته‌های کلیدی و اصطلاحات را دسته‌بندی کن.",
-                "ساخت جزوه و خلاصه آموزشی":"یک جزوه منظم با تیترها، تعریف‌ها، مثال‌ها و جمع‌بندی بساز؛ چیزی را از منبع جعل نکن.",
-                "بررسی چند فایل و پیدا کردن ارتباط‌ها":"فایل‌ها را مقایسه کن، اطلاعات مشترک و متناقض را جدا کن و به نام فایل اشاره کن.",
-                "برنامه‌ریزی یک پروژه":"هدف را به مراحل، خروجی هر مرحله، وابستگی‌ها و معیار تکمیل تقسیم کن.",
-                "تحلیل تصویر یا نمودار":"اجزای قابل مشاهده را توضیح بده و بین مشاهده و برداشت تفاوت بگذار.",
-                "ساخت گزارش و خروجی حرفه‌ای":"گزارش ساختاریافته با عنوان، خلاصه اجرایی، یافته‌ها و اقدامات بعدی بساز.",
-                "گفت‌وگوی آزاد با یاور":"به درخواست کاربر پاسخ دقیق و روشن بده."}.get(task, "")
-            prompt=f"نوع کار: {task}\nدستور تخصصی: {system_task}\nدرخواست کاربر: {user_request or 'محتوای فایل‌ها را بررسی کن.'}\nقواعد: اگر داده کافی نیست شفاف بگو؛ اطلاعات ساختگی نساز؛ خروجی را مرتب و قابل استفاده ارائه کن."
+                st.info("جدول آنلاین در دسترس نیست؛ رکوردهای این نشست نمایش داده می‌شوند.")
+                st.dataframe([{
+                    "رتبه": i + 1, "بازیکن": row.get("display_name", "بازیکن"),
+                    "بازی": row.get("game_key", "—"), "امتیاز": int(row.get("score", 0)),
+                    "تاریخ": str(row.get("created_at", ""))[:10],
+                } for i, row in enumerate(sorted(local_rows, key=lambda x: int(x.get("score", 0)), reverse=True))],
+                    use_container_width=True, hide_index=True)
             try:
-                with st.spinner("یاور در حال بررسی و آماده‌سازی نتیجه است..."):
-                    result=ask_ai(prompt, uploaded_image=image_file, extra_text=combined)
-                st.session_state.yaavar_last_result=result
-                st.session_state.yaavar_last_task=task
-            except Exception as exc:
-                show_error("اجرای یاور ناموفق بود", exc)
-    with st.expander("🧠 حافظه و پروژه‌های یاور", expanded=False):
-        st.caption("یادداشت‌های این بخش در نشست فعلی نگه‌داری می‌شوند؛ برای ذخیره دائمی باید اتصال حافظهٔ حساب فعال باشد.")
-        project_note = st.text_area("یادداشت پروژه", key="yaavar_project_note", height=90,
-                                    placeholder="هدف، تصمیم‌ها و قدم بعدی پروژه را بنویس...")
-        if st.button("افزودن یادداشت", key="yaavar_save_project_note"):
-            if project_note.strip():
-                st.session_state.setdefault("yaavar_project_notes", []).append({"text": project_note.strip(), "created_at": datetime.now(timezone.utc).isoformat()})
-                st.success("یادداشت به پروژه‌های این نشست اضافه شد.")
-        for note in st.session_state.get("yaavar_project_notes", [])[-8:]:
-            st.markdown("- " + str(note.get("text", "")))
-    if st.session_state.get("yaavar_last_result"):
-        st.markdown("### نتیجه یاور")
-        st.markdown(st.session_state.yaavar_last_result)
-        st.download_button("دریافت نتیجه به‌صورت متن", st.session_state.yaavar_last_result,
-                           file_name="vardast_yaavar_result.txt", mime="text/plain", use_container_width=True)
+                own_rows = (supabase.table("user_game_scores").select("*")
+                            .eq("user_id", str(current_user_id()))
+                            .order("score", desc=True).limit(50).execute()).data or []
+                if own_rows:
+                    st.info("دسترسی عمومی رتبه‌بندی محدود است؛ رکوردهای خودت را نمایش می‌دهیم.")
+                    st.dataframe([{
+                        "رتبه شخصی": i + 1, "بازی": row.get("game_key") or "—",
+                        "امتیاز": int(row.get("score") or 0),
+                        "تاریخ": str(row.get("created_at") or "")[:10],
+                    } for i, row in enumerate(own_rows)], use_container_width=True, hide_index=True)
+                else:
+                    st.caption(f"هنوز رکوردی برای نمایش نیست: {str(global_exc)[:180]}")
+            except Exception as own_exc:
+                st.error(f"خواندن جدول امتیازات ناموفق بود: {str(own_exc)[:220]}")
 
-
-def render_vardast_world() -> None:
-    st.markdown('<div class="vd-eyebrow">VARDAST WORLD</div><div class="vd-heading">جهان ور دست</div>', unsafe_allow_html=True)
-    st.caption("یک فضای یکپارچه برای یادگیری، ساختن، تحقیق و مدیریت پروژه.")
-    rooms=[("💬","اتاق گفتگو","گفتگو و دستیارهای هوشمند","چت"),
-           ("🧠","اتاق یاور","تحلیل اسناد و انجام کارهای چندمرحله‌ای","یاور"),
-           ("🎓","اتاق آموزش","آکادمی، آزمون و فلش‌کارت","آکادمی"),
-           ("💻","اتاق برنامه‌نویسی","ساخت و بررسی کد و وب‌سایت","ساختن"),
-           ("🔬","اتاق تحقیق","تحلیل فایل و پژوهش","ساختن"),
-           ("🎨","اتاق طراحی","تصویرسازی و ارائه","ساختن"),
-           ("📁","اتاق پروژه‌ها","فایل‌ها و آثار ذخیره‌شده","گنجینه"),
-           ("🏆","اتاق رقابت","بازی‌ها و امتیازات","بازی‌ها")]
-    cols=st.columns(2)
-    for i,(ico,name,desc,target) in enumerate(rooms):
-        with cols[i%2]:
-            with st.container(border=True):
-                st.markdown(f"### {ico} {name}")
-                st.caption(desc)
-                if st.button("ورود به اتاق", key=f"vd_world_room_{i}", use_container_width=True):
-                    st.session_state.vd_tab=target
-                    if target=="ساختن": st.session_state.vd_create_tool="استودیوی برنامه‌نویسی"
-                    st.rerun()
 
 
 # ============================================================
 # WORKSPACE NAVIGATION
 # ============================================================
-def render_top_navigation() -> None:
-    """Top quick-navigation; intentionally not fixed so it never covers chat input."""
-    items = [
-        ("🏠 خانه", "خانه"), ("💬 چت", "چت"), ("🌍 جهان", "جهان ور دست"), ("🧠 یاور", "یاور"),
-        ("🎮 بازی‌ها", "بازی‌ها"), ("📚 گنجینه", "گنجینه"), ("✨ اکسپلور", "اکسپلور"), ("🎓 آکادمی", "آکادمی"),
-    ]
+def render_bottom_navigation() -> None:
+    """Bottom navigation built from buttons to avoid stale radio widget state."""
+    items = [("⌂", "خانه"), ("▤", "چت"), ("🧠", "یاور"), ("🌍", "جهان"),
+             ("＋", "ساختن"), ("▥", "گنجینه"), ("◈", "اکسپلور"), ("🎮", "بازی‌ها"), ("♧", "آکادمی"), ("⚙", "تنظیمات")]
     current = st.session_state.get("vd_tab", "خانه")
-    with st.container(key="vd_top_nav"):
-        for row_start in (0, 4):
-            cols = st.columns(4, gap="small")
-            for col, (label, target) in zip(cols, items[row_start:row_start + 4]):
-                with col:
-                    if st.button(label, key=f"vd_top_{target}",
-                                 type="primary" if current == target else "secondary",
-                                 use_container_width=True):
-                        st.session_state.vd_tab = target
-                        st.rerun()
+    with st.container(key="vd_bottom_nav"):
+        cols = st.columns(len(items), gap="small")
+        for col, (symbol, target) in zip(cols, items):
+            with col:
+                if st.button(
+                    f"{symbol}\n{target}", key=f"vd_bottom_{target}",
+                    type="primary" if current == target else "secondary",
+                    use_container_width=True,
+                ):
+                    st.session_state.vd_tab = target
+                    st.rerun()
 
 
 def _on_create_select_change() -> None:
@@ -7022,9 +6925,153 @@ def render_multi_ai_desk() -> None:
             st.markdown(st.session_state.vd_multi_review)
 
 
+
+def reserve_daily_video_slot() -> None:
+    """Atomically reserve one video render for the authenticated user today."""
+    if not db_ready():
+        raise RuntimeError("برای سهمیه‌بندی روزانه ویدئو، اتصال Supabase لازم است.")
+    result = supabase.rpc("reserve_video_generation").execute()
+    data = result.data
+    if isinstance(data, list) and data:
+        data = data[0]
+    if isinstance(data, dict) and data.get("allowed"):
+        st.session_state["vd_video_reservation"] = True
+        _invalidate_daily_quota_cache()
+        return
+    raise RuntimeError("سهمیه روزانه ساخت ویدئو (۱ عدد) امروز استفاده شده است.")
+
+def release_daily_video_slot() -> None:
+    try:
+        if db_ready() and st.session_state.get("vd_video_reservation"):
+            supabase.rpc("release_video_generation").execute()
+    except Exception:
+        pass
+    st.session_state["vd_video_reservation"] = False
+    _invalidate_daily_quota_cache()
+
+
+def render_json2video_studio() -> None:
+    """JSON2Video text-to-video studio. API key is read only from server environment."""
+    _vd_studio_head("▶", "استودیوی ویدئوی ور دست", "ساخت کلیپ متنی با رندر ابری JSON2Video")
+    api_key = str(os.getenv("JSON2VIDEO_API_KEY", "") or "").strip()
+    if not api_key:
+        st.warning("اتصال ویدئو هنوز تنظیم نشده است. در Render یک متغیر محیطی با نام JSON2VIDEO_API_KEY بساز و کلید Render را در Value قرار بده.")
+        st.code("JSON2VIDEO_API_KEY", language="text")
+        st.caption("کلید API را داخل کد یا گفتگو قرار نده.")
+        return
+
+    st.markdown("#### ساخت ویدئوی متنی")
+    title = st.text_input("عنوان ویدئو", value="ویدئوی من", max_chars=90, key="vd_j2v_title")
+    script_text = st.text_area(
+        "متن ویدئو",
+        placeholder="متن یا سناریوی کوتاه خودت را بنویس...",
+        height=180,
+        max_chars=5000,
+        key="vd_j2v_script",
+    )
+    duration = st.slider("مدت ویدئو (ثانیه)", min_value=5, max_value=30, value=15, step=5, key="vd_j2v_duration")
+    ratio = st.selectbox("ابعاد ویدئو", ["افقی 16:9", "عمودی 9:16", "مربعی 1:1"], key="vd_j2v_ratio")
+    resolution = "full-hd"
+    if st.button("ساخت ویدئو", type="primary", use_container_width=True, key="vd_j2v_submit"):
+        if not script_text.strip():
+            st.warning("ابتدا متن ویدئو را بنویس.")
+        else:
+            # Split the script into readable chunks and distribute the requested duration.
+            chunks = [x.strip() for x in re.split(r"(?<=[.!؟؛])\s+|\n+", script_text.strip()) if x.strip()]
+            if not chunks:
+                chunks = [script_text.strip()]
+            chunks = chunks[:8]
+            scene_duration = max(3, round(duration / len(chunks), 2))
+            scenes = []
+            for chunk in chunks:
+                scenes.append({
+                    "duration": scene_duration,
+                    "elements": [
+                        {"type": "text", "text": (title[:90] + "\\n\\n" + chunk[:900]), "style": "001", "start": 0, "duration": scene_duration}
+                    ]
+                })
+            movie_payload = {
+                "resolution": resolution,
+                "scenes": scenes,
+                "comment": "Created with Vardast"
+            }
+            if ratio == "عمودی 9:16":
+                movie_payload["resolution"] = "instagram-story"
+            elif ratio == "مربعی 1:1":
+                movie_payload["resolution"] = "squared"
+            try:
+                reserve_daily_video_slot()
+                response = requests.post(
+                    "https://api.json2video.com/v2/movies",
+                    headers={"x-api-key": api_key, "Content-Type": "application/json"},
+                    json=movie_payload,
+                    timeout=45,
+                )
+                if response.status_code >= 400:
+                    release_daily_video_slot()
+                    detail = response.text[:700]
+                    st.error(f"JSON2Video درخواست را نپذیرفت ({response.status_code}). {detail}")
+                else:
+                    data = response.json()
+                    project_id = data.get("project")
+                    if not project_id:
+                        release_daily_video_slot()
+                        st.error(f"پاسخ سرویس شناسه پروژه نداشت: {str(data)[:500]}")
+                    else:
+                        st.session_state["vd_j2v_project"] = str(project_id)
+                        st.session_state["vd_j2v_title_saved"] = title
+                        st.success("درخواست رندر ثبت شد. برای دیدن نتیجه، وضعیت پروژه را بررسی کن.")
+            except requests.RequestException as exc:
+                release_daily_video_slot()
+                st.error(f"ارتباط با JSON2Video برقرار نشد: {str(exc)[:350]}")
+            except (ValueError, TypeError) as exc:
+                release_daily_video_slot()
+                st.error(f"پاسخ سرویس قابل خواندن نبود: {str(exc)[:250]}")
+            except Exception as exc:
+                release_daily_video_slot()
+                st.error(f"ساخت ویدئو انجام نشد: {str(exc)[:350]}")
+
+    project_id = st.session_state.get("vd_j2v_project")
+    if project_id:
+        st.divider()
+        st.markdown("#### وضعیت آخرین ویدئو")
+        st.code(str(project_id), language="text")
+        if st.button("بررسی وضعیت رندر", key="vd_j2v_check", use_container_width=True):
+            try:
+                status_response = requests.get(
+                    "https://api.json2video.com/v2/movies",
+                    params={"project": project_id},
+                    headers={"x-api-key": api_key},
+                    timeout=30,
+                )
+                if status_response.status_code >= 400:
+                    st.error(f"خطای بررسی وضعیت ({status_response.status_code}): {status_response.text[:500]}")
+                else:
+                    result = status_response.json()
+                    movie = result.get("movie") or {}
+                    status = str(movie.get("status") or "unknown").lower()
+                    st.session_state["vd_j2v_last_status"] = status
+                    if status == "done" and movie.get("url"):
+                        st.success("ویدئو آماده است.")
+                        st.video(movie["url"])
+                        st.markdown(f"[دریافت فایل MP4]({movie['url']})")
+                        if movie.get("duration"):
+                            st.caption(f"مدت نهایی: {movie.get('duration')} ثانیه")
+                    elif status in ("error", "timeout"):
+                        st.error(f"رندر ناموفق بود: {movie.get('message') or status}")
+                    else:
+                        st.info(f"ویدئو هنوز در حال آماده‌سازی است: {status}")
+            except requests.RequestException as exc:
+                st.error(f"خطا در بررسی وضعیت: {str(exc)[:300]}")
+            except (ValueError, TypeError) as exc:
+                st.error(f"پاسخ وضعیت معتبر نیست: {str(exc)[:250]}")
+        if st.session_state.get("vd_j2v_last_status") not in ("done", "error", "timeout"):
+            st.caption("رندر در سرور JSON2Video انجام می‌شود؛ چند لحظه بعد دوباره وضعیت را بررسی کن.")
+
+
 def render_create_workspace() -> None:
     st.markdown('<div class="vd-eyebrow">CREATE STUDIO</div><div class="vd-heading">فضای ساختن</div><div class="vd-muted">یک محیط تخصصی را انتخاب کن.</div>',unsafe_allow_html=True)
-    options={"استودیوی تصویرسازی":"🎨 تصویرسازی","استودیوی موسیقی":"🎵 موسیقی","استودیوی صوت هوشمند":"🎙️ صوت و گفتار","استودیوی برنامه‌نویسی":"💻 برنامه‌نویسی","استودیوی وب‌سازی":"🌐 وب‌سازی","استودیوی بازی‌سازی":"🎮 بازی‌سازی","استودیوی پاورپوینت":"📊 ارائه و پاورپوینت","مرکز فایل و تحلیل":"📁 فایل و ویدئو","آزمایشگاه پرامپت":"🪄 مهندسی پرامپت","سازنده دستیار":"🤖 ساخت دستیار","گردش‌کار چندعاملی":"🧬 گردش‌کار چندعاملی","ابزارهای پیشرفته":"🧰 ابزارهای پیشرفته","دستیارهای کاربردی":"🧩 دستیارهای کاربردی","مرکز ۳۵۵ ابزار":"🚀 ابزارهای بیشتر","آزمایشگاه رمزارز":"₿ آزمایشگاه رمزارز","میز هوش مصنوعی چندمدلی":"🧠 مقایسه مدل‌ها","مدیر شخصی":"🗓️ مدیر شخصی"}
+    options={"استودیوی ویدئو":"▶️ تولید ویدئو","استودیوی تصویرسازی":"🎨 تصویرسازی","استودیوی موسیقی":"🎵 موسیقی","استودیوی صوت هوشمند":"🎙️ صوت و گفتار","استودیوی برنامه‌نویسی":"💻 برنامه‌نویسی","استودیوی وب‌سازی":"🌐 وب‌سازی","استودیوی بازی‌سازی":"🎮 بازی‌سازی","استودیوی پاورپوینت":"📊 ارائه و پاورپوینت","مرکز فایل و تحلیل":"📁 فایل و ویدئو","آزمایشگاه پرامپت":"🪄 مهندسی پرامپت","سازنده دستیار":"🤖 ساخت دستیار","گردش‌کار چندعاملی":"🧬 گردش‌کار چندعاملی","ابزارهای پیشرفته":"🧰 ابزارهای پیشرفته","دستیارهای کاربردی":"🧩 دستیارهای کاربردی","مرکز ۳۵۵ ابزار":"🚀 ابزارهای بیشتر","آزمایشگاه رمزارز":"₿ آزمایشگاه رمزارز","میز هوش مصنوعی چندمدلی":"🧠 مقایسه مدل‌ها","مدیر شخصی":"🗓️ مدیر شخصی"}
     names=list(options)
     chosen=st.selectbox(
         "انتخاب استودیو", names,
@@ -7043,7 +7090,7 @@ def render_create_workspace() -> None:
     if st.session_state.get("vd_open_studio_active"):
         render_selected_studio(st.session_state.app_section)
 def render_selected_studio(section: str) -> None:
-    funcs={"استودیوی موسیقی":globals().get("render_music_studio"),"آزمایشگاه پرامپت":globals().get("render_prompt_lab"),"سازنده دستیار":globals().get("render_agent_builder"),"گردش‌کار چندعاملی":globals().get("render_multi_agent_workflow"),"استودیوی برنامه‌نویسی":render_programming_studio,"استودیوی وب‌سازی":render_web_studio,"استودیوی بازی‌سازی":render_game_studio,"مرکز فایل و تحلیل":render_file_analysis_center,"استودیوی تصویرسازی":render_image_studio,"استودیوی پاورپوینت":render_presentation_studio,"استودیوی صوت هوشمند":render_audio_studio,"ابزارهای پیشرفته":render_advanced_toolbox,"دستیارهای کاربردی":render_practical_assistants,"مرکز ۳۵۵ ابزار":render_70_tools,"آزمایشگاه رمزارز":render_crypto_lab,"میز هوش مصنوعی چندمدلی":render_multi_ai_desk,"مدیر شخصی":render_personal_manager}
+    funcs={"استودیوی ویدئو":render_json2video_studio,"استودیوی موسیقی":globals().get("render_music_studio"),"آزمایشگاه پرامپت":globals().get("render_prompt_lab"),"سازنده دستیار":globals().get("render_agent_builder"),"گردش‌کار چندعاملی":globals().get("render_multi_agent_workflow"),"استودیوی برنامه‌نویسی":render_programming_studio,"استودیوی وب‌سازی":render_web_studio,"استودیوی بازی‌سازی":render_game_studio,"مرکز فایل و تحلیل":render_file_analysis_center,"استودیوی تصویرسازی":render_image_studio,"استودیوی پاورپوینت":render_presentation_studio,"استودیوی صوت هوشمند":render_audio_studio,"ابزارهای پیشرفته":render_advanced_toolbox,"دستیارهای کاربردی":render_practical_assistants,"مرکز ۳۵۵ ابزار":render_70_tools,"آزمایشگاه رمزارز":render_crypto_lab,"میز هوش مصنوعی چندمدلی":render_multi_ai_desk,"مدیر شخصی":render_personal_manager}
     fn=funcs.get(section)
     if fn: fn()
 def render_chat_workspace() -> None:
@@ -7110,16 +7157,24 @@ def render_chat_workspace() -> None:
                 regenerate_answer()
     render_chat_history()
     st.markdown("### پیام جدید")
+    with st.form("vd_chat_composer_form", clear_on_submit=True):
+        prompt = st.text_area(
+            "متن پیام", placeholder="پیامت را اینجا بنویس...",
+            height=105, key="vd_chat_composer_text", label_visibility="collapsed",
+        )
+        send = st.form_submit_button("ارسال پیام  ➤", use_container_width=True, type="primary")
     uploaded, extra_text = render_file_panel()
     render_voice_panel()
-    prompt = st.chat_input("پیامت را برای ور دست بنویس…", key="vd_chat_composer_input")
-    if prompt:
-        ctx = knowledge_context_for_query(prompt)
-        extra = extra_text or ""
-        if ctx:
-            extra += "\n\n---\nمنابع گنجینه دانش:\n" + ctx
-        handle_user_prompt(prompt.strip(), uploaded, extra)
-        safe_rerun()
+    if send:
+        if not prompt.strip():
+            st.warning("اول متن پیامت را بنویس.")
+        else:
+            ctx = knowledge_context_for_query(prompt)
+            extra = extra_text or ""
+            if ctx:
+                extra += "\\n\\n---\\nمنابع گنجینه دانش:\\n" + ctx
+            handle_user_prompt(prompt.strip(), uploaded, extra)
+            safe_rerun()
 
 
 
@@ -7497,8 +7552,27 @@ def apply_vardast_appearance() -> None:
     compact = st.session_state.get("vd_compact_ui", True)
     light = st.session_state.get("vd_theme", "تیره") == "روشن"
     compact_css = """
-    .block-container{padding-top:.75rem!important;padding-bottom:2rem!important}
-    .st-key-vd_bottom_nav{display:none!important}
+    .block-container{padding-top:.75rem!important;padding-bottom:9.5rem!important}
+    /* Floating premium bottom navigation dock */
+    .st-key-vd_bottom_nav{position:fixed!important;z-index:9999!important;left:50%!important;
+      transform:translateX(-50%)!important;bottom:max(10px,env(safe-area-inset-bottom))!important;
+      width:min(1120px,calc(100vw - 24px))!important;padding:9px 11px 8px!important;
+      border:1px solid rgba(220,178,93,.34)!important;border-radius:22px!important;
+      background:linear-gradient(135deg,rgba(13,25,45,.96),rgba(22,39,67,.94))!important;
+      box-shadow:0 12px 38px rgba(0,0,0,.42),inset 0 1px rgba(255,255,255,.09)!important;
+      backdrop-filter:blur(18px)!important;-webkit-backdrop-filter:blur(18px)!important}
+    .st-key-vd_bottom_nav [data-testid="stHorizontalBlock"]{gap:5px!important;align-items:center!important}
+    .st-key-vd_bottom_nav button{min-height:46px!important;height:46px!important;padding:5px 3px!important;
+      border-radius:13px 18px 12px 17px!important;border:1px solid rgba(145,177,225,.24)!important;
+      background:linear-gradient(145deg,rgba(43,70,111,.86),rgba(27,47,77,.92))!important;
+      color:#dce8fa!important;font-size:.72rem!important;font-weight:700!important;line-height:1.15!important;
+      white-space:pre-line!important;box-shadow:0 4px 12px rgba(0,0,0,.15),inset 0 1px rgba(255,255,255,.07)!important;transition:all .18s ease!important}
+    .st-key-vd_bottom_nav button[kind="primary"]{
+      background:linear-gradient(145deg,#4d83c7,#2e5c99)!important;color:#fff!important;
+      border-color:rgba(174,207,255,.75)!important;box-shadow:0 5px 16px rgba(55,112,185,.36),inset 0 1px rgba(255,255,255,.18)!important}
+    .st-key-vd_bottom_nav button:hover{border-color:rgba(230,190,111,.45)!important;
+      background:rgba(220,178,93,.13)!important;color:#fff!important;transform:translateY(-2px)}
+    .st-key-vd_bottom_nav button[kind="primary"]:hover{background:linear-gradient(145deg,#ffdc91,#e3aa50)!important;color:#17263d!important}
     .vd-academy-hero{padding:22px 22px 18px;border:1px solid rgba(139,174,222,.30);
       border-radius:24px 16px 26px 14px;background:radial-gradient(circle at 88% 8%,rgba(86,137,207,.34),transparent 38%),
       linear-gradient(135deg,#1a3154,#101d33 72%);box-shadow:0 14px 34px rgba(0,0,0,.20);margin:8px 0 18px}
@@ -7513,14 +7587,14 @@ def apply_vardast_appearance() -> None:
     .vd-arcade-banner b{color:#f0ca7e}.vd-arcade-banner span{font-size:.82rem;color:#b9c9df}
     div[data-testid="stForm"] textarea{min-height:92px!important;border-radius:16px!important}
     div[data-testid="stForm"] button[kind="primary"]{min-height:48px!important;border-radius:14px!important;font-weight:750!important}
-    div[data-testid="stChatMessage"] div[data-testid="stHorizontalBlock"]{display:grid!important;
-      grid-template-columns:repeat(6,minmax(34px,1fr))!important;gap:5px!important;align-items:center!important}
+    div[data-testid="stChatMessage"] div[data-testid="stHorizontalBlock"]{display:flex!important;
+      flex-direction:row!important;flex-wrap:nowrap!important;gap:5px!important;align-items:center!important;width:100%!important}
     div[data-testid="stChatMessage"] div[data-testid="stHorizontalBlock"] [data-testid="column"]{
-      width:auto!important;min-width:0!important;flex:unset!important}
+      width:auto!important;min-width:0!important;flex:1 1 0!important}
     div[data-testid="stChatMessage"] div[data-testid="stHorizontalBlock"] button{
       width:100%!important;min-width:0!important;height:42px!important;padding:0!important}
     @media(max-width:420px){
-      div[data-testid="stChatMessage"] div[data-testid="stHorizontalBlock"]{grid-template-columns:repeat(6,minmax(30px,1fr))!important;gap:3px!important}
+      div[data-testid="stChatMessage"] div[data-testid="stHorizontalBlock"]{gap:3px!important}
       div[data-testid="stChatMessage"] div[data-testid="stHorizontalBlock"] button{height:38px!important}
     }
     .hero{padding:1rem 1.2rem!important;margin-bottom:.8rem!important;border-radius:17px!important}
@@ -7546,8 +7620,14 @@ def apply_vardast_appearance() -> None:
 
     @media(max-width:640px){
       .vd-overview-strip{grid-template-columns:1fr 1fr}.vd-overview-credit{grid-column:1/-1}
-      .block-container{padding-bottom:2rem!important}
-      .st-key-vd_bottom_nav{display:none!important}
+      .block-container{padding-bottom:11rem!important}
+      .st-key-vd_bottom_nav{width:calc(100vw - 14px)!important;bottom:max(6px,env(safe-area-inset-bottom))!important;
+        padding:7px 6px 6px!important;border-radius:19px!important}
+      .st-key-vd_bottom_nav [data-testid="stHorizontalBlock"]{display:grid!important;
+        grid-template-columns:repeat(5,minmax(0,1fr))!important;gap:5px!important}
+      .st-key-vd_bottom_nav [data-testid="column"]{width:auto!important;min-width:0!important;flex:unset!important}
+      .st-key-vd_bottom_nav button{min-height:42px!important;height:42px!important;font-size:.66rem!important;
+        border-radius:12px 15px 11px 14px!important;padding:3px 1px!important}
     }
     """ if compact else ""
     light_css = """
@@ -7563,6 +7643,51 @@ def apply_vardast_appearance() -> None:
     .stButton>button,.stDownloadButton>button,.stFormSubmitButton>button{background:#dce8f8!important;color:#173253!important}
     """ if light else ""
     st.markdown(f"<style>{compact_css}\n{light_css}</style>", unsafe_allow_html=True)
+
+
+
+def render_yavar_workspace() -> None:
+    st.markdown('<div class="vd-eyebrow">VARDAST PERSONAL AI</div><div class="vd-heading">🧠 یاور؛ دستیار شخصی تو</div>', unsafe_allow_html=True)
+    st.markdown('<div class="vd-arcade-banner"><b>از آشفتگی تا نتیجه</b><span>برگه، تصویر، فایل یا هدف خود را بده؛ یاور برای فهمیدن، مرتب‌سازی و تبدیل آن به خروجی کمک می‌کند.</span></div>', unsafe_allow_html=True)
+    tabs = st.tabs(["گفتگو و تحلیل", "حافظه من", "مهارت‌ها", "مدیریت کارها"])
+    with tabs[0]:
+        st.caption("برای تحلیل برگه‌های دست‌نویس یا نامرتب، تصویر یا PDF را در گفتگوی اصلی بارگذاری کن.")
+        render_chat_workspace()
+    with tabs[1]:
+        render_profile_and_memory_settings()
+    with tabs[2]:
+        render_practical_assistants()
+        render_agent_builder()
+    with tabs[3]:
+        render_personal_manager()
+
+
+def render_vardast_world() -> None:
+    st.markdown('<div class="vd-eyebrow">Vardast World</div><div class="vd-heading">🌍 جهان ور دست</div>', unsafe_allow_html=True)
+    st.markdown('<div class="vd-academy-hero"><div class="vd-academy-kicker">YOUR AI WORKSPACE</div><h1>هر اتاق، یک توانایی تازه</h1><p>فضاهای تخصصی ور دست را از یک نقطه مدیریت کن.</p><div class="vd-academy-tags"><span>🤖 دستیارها</span><span>💻 برنامه‌نویسی</span><span>📚 آموزش</span><span>🔎 تحقیق</span><span>🎨 طراحی</span></div></div>', unsafe_allow_html=True)
+    rooms = [
+        ("🧠", "اتاق یاور", "دستیار شخصی، حافظه و تحلیل فایل", "یاور", ""),
+        ("💬", "اتاق گفتگو", "پرسش، تصویر، فایل و صدا", "چت", ""),
+        ("🎓", "اتاق آموزش", "آکادمی و معلم خصوصی", "آکادمی", ""),
+        ("💻", "اتاق برنامه‌نویسی", "کدنویسی و رفع خطا", "ساختن", "استودیوی برنامه‌نویسی"),
+        ("🌐", "اتاق وب‌سازی", "طراحی و ساخت وب‌سایت", "ساختن", "استودیوی وب‌سازی"),
+        ("🔬", "اتاق تحقیق", "تحلیل فایل و پژوهش", "ساختن", "مرکز فایل و تحلیل"),
+        ("🎨", "اتاق طراحی", "تصویر و ارائه", "ساختن", "استودیوی تصویرسازی"),
+        ("🗂️", "اتاق پروژه‌ها", "برنامه‌ریزی و پیگیری کارها", "ساختن", "مدیر شخصی"),
+        ("🎮", "اتاق بازی", "چالش‌ها و رکوردها", "بازی‌ها", ""),
+    ]
+    cols = st.columns(2)
+    for i, (ico, title, desc, tab, tool_name) in enumerate(rooms):
+        with cols[i % 2]:
+            st.markdown(f'<div class="vd-organic-card vd-organic-{i%3}"><div class="vd-card-icon">{ico}</div><div class="vd-card-title">{title}</div><div class="vd-card-desc">{desc}</div></div>', unsafe_allow_html=True)
+            if st.button("ورود به اتاق  ↗", key=f"vd_world_room_{i}", use_container_width=True):
+                st.session_state.vd_tab = tab
+                if tool_name:
+                    st.session_state.vd_create_tool = tool_name
+                    st.session_state.vd_create_select = tool_name
+                    st.session_state.app_section = tool_name
+                    st.session_state.vd_open_studio_active = True
+                st.rerun()
 
 
 # ============================================================
@@ -7584,16 +7709,16 @@ def main() -> None:
     # Load memory scoped to the authenticated user before constructing any AI context.
     load_smart_memory()
     render_sidebar()
-    render_top_navigation()
+    render_bottom_navigation()
     tab=st.session_state.get("vd_tab","خانه")
     if tab=="خانه":
         render_home_workspace(); return
     if tab=="چت":
         render_chat_workspace(); return
-    if tab=="جهان ور دست":
-        render_vardast_world(); return
     if tab=="یاور":
-        render_yaavar(); return
+        render_yavar_workspace(); return
+    if tab=="جهان":
+        render_vardast_world(); return
     if tab=="ساختن":
         render_create_workspace(); return
     if tab=="گنجینه":
