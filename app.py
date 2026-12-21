@@ -25,6 +25,7 @@ import copy
 import hashlib
 import io
 import json
+import html
 import os
 import re
 import tempfile
@@ -167,7 +168,7 @@ st.markdown(
 :root {
  --vd-bg:#0c1220; --vd-line:rgba(255,255,255,.12);
  --vd-text:#f2f6ff; --vd-muted:#b2bfd4;
- --vd-blue:#315c9b; --vd-blue2:#557fc2; --vd-cyan:#59b9d5;
+ --vd-blue:#315c9b; --vd-blue2:#557fc2; --vd-cyan:#59b9d5; --vd-gold:#d9ad62;
  --vd-panel:rgba(25,36,58,.92);
 }
 html,body,[class*="css"] {font-family:'Vazirmatn','IRANSans',Tahoma,Arial,sans-serif!important;}
@@ -180,7 +181,7 @@ html,body,[class*="css"] {font-family:'Vazirmatn','IRANSans',Tahoma,Arial,sans-s
 }
 .block-container {max-width:1460px;padding-top:1.35rem;padding-bottom:8rem;}
 .hero {
- border:1px solid rgba(168,195,245,.22)!important;border-radius:26px!important;
+ border:1px solid rgba(220,178,93,.30)!important;border-radius:26px!important;
  padding:1.65rem 1.8rem!important;margin-bottom:1.25rem!important;
  background:linear-gradient(120deg,rgba(24,33,63,.98) 0%,rgba(38,63,112,.97) 58%,rgba(49,92,131,.96) 100%)!important;
  box-shadow:0 18px 48px rgba(0,0,0,.30),inset 0 1px rgba(255,255,255,.06)!important;
@@ -212,11 +213,11 @@ div[data-testid="stChatMessage"] {
 
  border-radius:13px!important;border:1px solid rgba(164,190,235,.22)!important;
  min-height:2.65rem!important;font-weight:650!important;
- background:linear-gradient(145deg,rgba(45,67,108,.96),rgba(31,49,82,.96))!important;
+ background:linear-gradient(145deg,rgba(47,68,101,.98),rgba(24,39,62,.98))!important;
  color:#f7f9ff!important;transition:all .18s ease!important;
 }
 .stButton>button:hover,.stDownloadButton>button:hover {
- border-color:#83b8ed!important;transform:translateY(-1px);
+ border-color:rgba(226,190,119,.78)!important;transform:translateY(-1px);
  box-shadow:0 8px 22px rgba(40,105,185,.22)!important;
 }
 .stTabs [data-baseweb="tab-list"] {
@@ -228,12 +229,12 @@ div[data-testid="stMetric"] {
  background:linear-gradient(145deg,rgba(31,48,78,.92),rgba(19,31,52,.92));
  border:1px solid rgba(160,184,225,.15);padding:14px;border-radius:16px;
 }
-.vd-eyebrow {font-size:.76rem;letter-spacing:.11em;color:#9fc6ff;font-weight:800}
+.vd-eyebrow {font-size:.76rem;letter-spacing:.11em;color:#e2bd78;font-weight:800}
 .vd-heading {font-size:1.55rem;font-weight:800;margin:.3rem 0 .4rem;color:#f5f8ff}
 .vd-muted {color:#b3bfd3;font-size:.91rem;line-height:1.8}
 .vd-card {
  background:linear-gradient(145deg,rgba(31,48,78,.94),rgba(18,30,51,.96));
- border:1px solid rgba(166,191,232,.16);border-radius:19px;
+ border:1px solid rgba(220,178,93,.20);border-radius:19px;
  padding:17px 18px;min-height:112px;margin-bottom:11px;
  box-shadow:0 10px 28px rgba(0,0,0,.15);
 }
@@ -250,7 +251,7 @@ div[class*="st-key-vd_bottom_nav"] {
  left:50%!important;right:auto!important;transform:translateX(-50%);
  width:min( min(980px, calc(100vw - 28px)), 980px)!important;
  z-index:9999!important;box-sizing:border-box;
- padding:8px 10px!important;border:1px solid rgba(168,198,245,.24)!important;
+ padding:8px 10px!important;border:1px solid rgba(220,178,93,.34)!important;
  border-radius:24px!important;
  background:linear-gradient(135deg,rgba(17,27,46,.94),rgba(25,43,70,.91))!important;
  -webkit-backdrop-filter:blur(22px);backdrop-filter:blur(22px);
@@ -267,13 +268,19 @@ div[class*="st-key-vd_bottom_nav"] button {
  transition:background .16s ease,border-color .16s ease,transform .16s ease!important;
 }
 div[class*="st-key-vd_bottom_nav"] button[kind="primary"] {
- background:linear-gradient(145deg,#315f9d,#244675)!important;
- border-color:rgba(155,197,255,.42)!important;color:#fff!important;
+ background:linear-gradient(145deg,#b98b43,#765522)!important;
+ border-color:rgba(244,215,157,.62)!important;color:#fff!important;
  box-shadow:0 5px 16px rgba(39,104,181,.28),inset 0 1px rgba(255,255,255,.13)!important;
 }
 div[class*="st-key-vd_bottom_nav"] button:hover{border-color:rgba(155,197,255,.3)!important;transform:translateY(-1px)}
 div[class*="st-key-vd_bottom_nav"] [data-testid="stMarkdownContainer"] p{margin:0}
 hr {border-color:rgba(165,188,225,.14)!important}
+/* Premium Vardast finish: restrained gold accents, clearer hierarchy and mobile-safe spacing. */
+.vd-heading{letter-spacing:-.02em;text-shadow:0 2px 18px rgba(0,0,0,.18)}
+.vd-card,.vd-organic-card,.vd-academy-hero{box-shadow:0 14px 34px rgba(0,0,0,.20),inset 0 1px rgba(255,255,255,.035)}
+.stTabs [aria-selected="true"]{color:#f1cc83!important;border-bottom-color:#d9ad62!important}
+.stProgress > div > div > div > div{background:linear-gradient(90deg,#9d7132,#e8c47e)!important}
+@media(max-width:600px){.block-container{padding-bottom:10.5rem!important}.vd-heading{line-height:1.45!important}}
 
 small,.small-muted {color:var(--vd-muted)}
 @media(max-width:900px) {
@@ -6950,123 +6957,150 @@ def release_daily_video_slot() -> None:
     _invalidate_daily_quota_cache()
 
 
+def _json2video_movie_from_response(payload: Any) -> dict[str, Any]:
+    """Normalize JSON2Video responses across the documented object/list variants."""
+    if isinstance(payload, list):
+        payload = payload[0] if payload else {}
+    if not isinstance(payload, dict):
+        return {}
+    movie = payload.get("movie")
+    if isinstance(movie, list):
+        movie = movie[0] if movie else {}
+    if isinstance(movie, dict):
+        return movie
+    # Some API responses return the movie fields at the root.
+    if any(k in payload for k in ("status", "url", "project", "message")):
+        return payload
+    movies = payload.get("movies")
+    if isinstance(movies, list) and movies and isinstance(movies[0], dict):
+        return movies[0]
+    return {}
+
+
 def render_json2video_studio() -> None:
-    """JSON2Video text-to-video studio. API key is read only from server environment."""
+    """Reliable JSON2Video text-to-video workflow; credentials remain server-side."""
     _vd_studio_head("▶", "استودیوی ویدئوی ور دست", "ساخت کلیپ متنی با رندر ابری JSON2Video")
     api_key = str(os.getenv("JSON2VIDEO_API_KEY", "") or "").strip()
     if not api_key:
-        st.warning("اتصال ویدئو هنوز تنظیم نشده است. در Render یک متغیر محیطی با نام JSON2VIDEO_API_KEY بساز و کلید Render را در Value قرار بده.")
+        st.warning("اتصال ویدئو هنوز تنظیم نشده است. در Render متغیر JSON2VIDEO_API_KEY را با کلید API تنظیم کن.")
         st.code("JSON2VIDEO_API_KEY", language="text")
-        st.caption("کلید API را داخل کد یا گفتگو قرار نده.")
         return
 
     st.markdown("#### ساخت ویدئوی متنی")
     title = st.text_input("عنوان ویدئو", value="ویدئوی من", max_chars=90, key="vd_j2v_title")
-    script_text = st.text_area(
-        "متن ویدئو",
-        placeholder="متن یا سناریوی کوتاه خودت را بنویس...",
-        height=180,
-        max_chars=5000,
-        key="vd_j2v_script",
-    )
-    duration = st.slider("مدت ویدئو (ثانیه)", min_value=5, max_value=30, value=15, step=5, key="vd_j2v_duration")
+    script_text = st.text_area("متن ویدئو", placeholder="متن یا سناریوی کوتاه خودت را بنویس...",
+                               height=180, max_chars=5000, key="vd_j2v_script")
+    duration = st.slider("مدت ویدئو (ثانیه)", 5, 30, 15, 5, key="vd_j2v_duration")
     ratio = st.selectbox("ابعاد ویدئو", ["افقی 16:9", "عمودی 9:16", "مربعی 1:1"], key="vd_j2v_ratio")
-    resolution = "full-hd"
+
     if st.button("ساخت ویدئو", type="primary", use_container_width=True, key="vd_j2v_submit"):
         if not script_text.strip():
             st.warning("ابتدا متن ویدئو را بنویس.")
+        elif not title.strip():
+            st.warning("عنوان ویدئو را وارد کن.")
         else:
-            # Split the script into readable chunks and distribute the requested duration.
             chunks = [x.strip() for x in re.split(r"(?<=[.!؟؛])\s+|\n+", script_text.strip()) if x.strip()]
-            if not chunks:
-                chunks = [script_text.strip()]
-            chunks = chunks[:8]
-            scene_duration = max(3, round(duration / len(chunks), 2))
+            chunks = chunks[:8] or [script_text.strip()]
+            # Distribute the exact requested duration; avoid rounding each scene independently.
+            base = round(float(duration) / len(chunks), 2)
+            scene_durations = [base] * len(chunks)
+            scene_durations[-1] = round(float(duration) - sum(scene_durations[:-1]), 2)
+            safe_title = title.strip()[:90]
             scenes = []
-            for chunk in chunks:
+            for chunk, scene_duration in zip(chunks, scene_durations):
+                # JSON2Video text is plain text, not HTML. HTML-escaping here visibly
+                # printed entities such as &amp; and &lt; in rendered videos.
+                body = chunk[:900]
                 scenes.append({
                     "duration": scene_duration,
+                    "background-color": "#101B2D",
                     "elements": [
-                        {"type": "text", "text": (title[:90] + "\\n\\n" + chunk[:900]), "style": "001", "start": 0, "duration": scene_duration}
+                        {"type": "text", "text": safe_title, "start": 0,
+                         "duration": scene_duration, "position": "top-center", "width": 900,
+                         "settings": {"font-family": "Noto Sans Arabic", "font-size": "5vw",
+                                      "font-weight": "800", "color": "#E8BD70",
+                                      "text-align": "center", "direction": "rtl",
+                                      "line-height": "1.3"}},
+                        {"type": "text", "text": body, "start": 0.35,
+                         "duration": max(1, scene_duration - 0.35), "position": "center", "width": 900,
+                         "settings": {"font-family": "Noto Sans Arabic", "font-size": "4vw",
+                                      "font-weight": "600", "color": "#F7F4EC",
+                                      "text-align": "center", "direction": "rtl",
+                                      "line-height": "1.6"}}
                     ]
                 })
-            movie_payload = {
-                "resolution": resolution,
-                "scenes": scenes,
-                "comment": "Created with Vardast"
-            }
-            if ratio == "عمودی 9:16":
-                movie_payload["resolution"] = "instagram-story"
-            elif ratio == "مربعی 1:1":
-                movie_payload["resolution"] = "squared"
+            resolution = {"افقی 16:9": "full-hd", "عمودی 9:16": "instagram-story",
+                          "مربعی 1:1": "squared"}[ratio]
+            movie_payload = {"resolution": resolution, "scenes": scenes,
+                             "comment": "Created with Vardast"}
+            reserved = False
             try:
                 reserve_daily_video_slot()
-                response = requests.post(
+                reserved = True
+                response = HTTP.post(
                     "https://api.json2video.com/v2/movies",
-                    headers={"x-api-key": api_key, "Content-Type": "application/json"},
-                    json=movie_payload,
-                    timeout=45,
+                    headers={"x-api-key": api_key, "Content-Type": "application/json", "Accept": "application/json"},
+                    json=movie_payload, timeout=(15, 90)
                 )
                 if response.status_code >= 400:
-                    release_daily_video_slot()
-                    detail = response.text[:700]
-                    st.error(f"JSON2Video درخواست را نپذیرفت ({response.status_code}). {detail}")
-                else:
-                    data = response.json()
-                    project_id = data.get("project")
-                    if not project_id:
-                        release_daily_video_slot()
-                        st.error(f"پاسخ سرویس شناسه پروژه نداشت: {str(data)[:500]}")
-                    else:
-                        st.session_state["vd_j2v_project"] = str(project_id)
-                        st.session_state["vd_j2v_title_saved"] = title
-                        st.success("درخواست رندر ثبت شد. برای دیدن نتیجه، وضعیت پروژه را بررسی کن.")
-            except requests.RequestException as exc:
-                release_daily_video_slot()
-                st.error(f"ارتباط با JSON2Video برقرار نشد: {str(exc)[:350]}")
-            except (ValueError, TypeError) as exc:
-                release_daily_video_slot()
-                st.error(f"پاسخ سرویس قابل خواندن نبود: {str(exc)[:250]}")
+                    raise RuntimeError(f"JSON2Video ({response.status_code}): {response.text[:650]}")
+                data = response.json()
+                movie = _json2video_movie_from_response(data)
+                project_id = movie.get("project") or data.get("project") or data.get("project_id") or data.get("id")
+                if not project_id:
+                    raise RuntimeError(f"شناسه پروژه در پاسخ سرویس پیدا نشد: {str(data)[:500]}")
+                st.session_state["vd_j2v_project"] = str(project_id)
+                st.session_state["vd_j2v_title_saved"] = title.strip()
+                st.session_state["vd_j2v_last_status"] = str(movie.get("status") or "created").lower()
+                st.session_state["vd_j2v_last_movie"] = movie
+                st.session_state.pop("vd_j2v_video_url", None)
+                st.success("درخواست رندر ثبت شد. وضعیت را بررسی کن تا فایل نهایی آماده شود.")
+                _invalidate_daily_quota_cache()
             except Exception as exc:
-                release_daily_video_slot()
-                st.error(f"ساخت ویدئو انجام نشد: {str(exc)[:350]}")
+                if reserved:
+                    release_daily_video_slot()
+                show_error("ساخت ویدئو ناموفق بود", exc)
 
     project_id = st.session_state.get("vd_j2v_project")
     if project_id:
         st.divider()
         st.markdown("#### وضعیت آخرین ویدئو")
-        st.code(str(project_id), language="text")
-        if st.button("بررسی وضعیت رندر", key="vd_j2v_check", use_container_width=True):
+        st.caption(f"پروژه: {project_id}")
+        if st.button("بررسی وضعیت و دریافت ویدئو", key="vd_j2v_check", use_container_width=True):
             try:
-                status_response = requests.get(
-                    "https://api.json2video.com/v2/movies",
-                    params={"project": project_id},
-                    headers={"x-api-key": api_key},
-                    timeout=30,
+                status_response = HTTP.get(
+                    "https://api.json2video.com/v2/movies", params={"project": project_id},
+                    headers={"x-api-key": api_key, "Accept": "application/json"}, timeout=(15, 60)
                 )
                 if status_response.status_code >= 400:
-                    st.error(f"خطای بررسی وضعیت ({status_response.status_code}): {status_response.text[:500]}")
+                    raise RuntimeError(f"JSON2Video ({status_response.status_code}): {status_response.text[:500]}")
+                result = status_response.json()
+                movie = _json2video_movie_from_response(result)
+                status = str(movie.get("status") or result.get("status") or "processing").lower()
+                st.session_state["vd_j2v_last_status"] = status
+                st.session_state["vd_j2v_last_movie"] = movie
+                video_url = movie.get("url") or movie.get("video_url") or movie.get("download_url")
+                if status in {"done", "completed", "success", "finished"} and video_url:
+                    st.success("ویدئو آماده است.")
+                    st.video(video_url)
+                    st.markdown(f"[دریافت فایل MP4]({video_url})")
+                    st.session_state["vd_j2v_video_url"] = video_url
+                    if movie.get("duration"):
+                        st.caption(f"مدت نهایی: {movie.get('duration')} ثانیه")
+                elif status in {"error", "failed", "timeout"}:
+                    release_daily_video_slot()
+                    detail = movie.get("message") or movie.get("error") or result.get("message") or status
+                    st.error(f"رندر ناموفق بود: {detail}")
                 else:
-                    result = status_response.json()
-                    movie = result.get("movie") or {}
-                    status = str(movie.get("status") or "unknown").lower()
-                    st.session_state["vd_j2v_last_status"] = status
-                    if status == "done" and movie.get("url"):
-                        st.success("ویدئو آماده است.")
-                        st.video(movie["url"])
-                        st.markdown(f"[دریافت فایل MP4]({movie['url']})")
-                        if movie.get("duration"):
-                            st.caption(f"مدت نهایی: {movie.get('duration')} ثانیه")
-                    elif status in ("error", "timeout"):
-                        st.error(f"رندر ناموفق بود: {movie.get('message') or status}")
-                    else:
-                        st.info(f"ویدئو هنوز در حال آماده‌سازی است: {status}")
-            except requests.RequestException as exc:
-                st.error(f"خطا در بررسی وضعیت: {str(exc)[:300]}")
-            except (ValueError, TypeError) as exc:
-                st.error(f"پاسخ وضعیت معتبر نیست: {str(exc)[:250]}")
-        if st.session_state.get("vd_j2v_last_status") not in ("done", "error", "timeout"):
-            st.caption("رندر در سرور JSON2Video انجام می‌شود؛ چند لحظه بعد دوباره وضعیت را بررسی کن.")
+                    st.info(f"ویدئو هنوز در حال آماده‌سازی است: {status}")
+            except Exception as exc:
+                show_error("بررسی وضعیت ویدئو ناموفق بود", exc)
+        saved_url = st.session_state.get("vd_j2v_video_url")
+        if saved_url:
+            st.video(saved_url)
+            st.markdown(f"[دریافت فایل MP4]({saved_url})")
+        elif st.session_state.get("vd_j2v_last_status") not in {"done", "completed", "success", "finished", "error", "failed", "timeout"}:
+            st.caption("پس از پایان رندر، دوباره دکمه بررسی وضعیت را بزن.")
 
 
 def render_create_workspace() -> None:
@@ -7646,18 +7680,82 @@ def apply_vardast_appearance() -> None:
 
 
 
+
+def render_skills_marketplace() -> None:
+    """Curated skill catalog plus user-created installable prompt skills."""
+    _vd_studio_head("✦", "بازار مهارت‌های ور دست", "مهارت‌های آماده را فعال کن یا مهارت تخصصی خودت را بساز.")
+    catalog = [
+        {"name":"پژوهشگر دقیق", "category":"تحقیق", "desc":"موضوع را به پرسش‌های پژوهشی، شواهد و جمع‌بندی تبدیل می‌کند.", "prompt":"در نقش پژوهشگر دقیق عمل کن. ادعاها را از فرضیه‌ها جدا کن، منابع و محدودیت‌ها را مشخص کن و چیزی را جعل نکن."},
+        {"name":"معلم مرحله‌ای", "category":"آموزش", "desc":"مفهوم را با مثال ساده و تمرین کوتاه آموزش می‌دهد.", "prompt":"در نقش معلم صبور عمل کن. از سطح فعلی شروع کن، مرحله‌به‌مرحله توضیح بده و با مثال و تمرین فهم را بررسی کن."},
+        {"name":"بازبین کد", "category":"برنامه‌نویسی", "desc":"خطاها، امنیت، خوانایی و راه‌حل‌های قابل اجرا را بررسی می‌کند.", "prompt":"در نقش بازبین ارشد کد عمل کن. ابتدا خطاهای قطعی را مشخص کن، سپس ریسک‌ها و اصلاحات را با حفظ سازگاری توضیح بده. تست انجام‌نشده را ادعا نکن."},
+        {"name":"مدیر پروژه", "category":"بهره‌وری", "desc":"هدف را به کارهای کوچک، وابستگی‌ها و معیار اتمام تبدیل می‌کند.", "prompt":"در نقش مدیر پروژه عمل کن. هدف را به گام‌های اولویت‌دار، وابستگی‌ها، ریسک‌ها و معیارهای پذیرش تبدیل کن."},
+        {"name":"ویراستار فارسی", "category":"نوشتن", "desc":"متن را روان و حرفه‌ای می‌کند و معنای اصلی را حفظ می‌کند.", "prompt":"در نقش ویراستار فارسی عمل کن. روانی، دستور، انسجام و لحن را بهتر کن؛ معنا و اطلاعات اصلی را تغییر نده."},
+        {"name":"طراح محصول", "category":"طراحی", "desc":"ایده را به تجربه کاربری، ویژگی‌ها و نقشه ساخت تبدیل می‌کند.", "prompt":"در نقش طراح محصول عمل کن. مسئله کاربر، جریان تجربه، قابلیت‌های ضروری، حالت‌های خطا و معیار موفقیت را مشخص کن."},
+    ]
+    query = st.text_input("جست‌وجوی مهارت", key="vd_skill_search", placeholder="مثلاً تحقیق، کدنویسی، آموزش...")
+    categories = ["همه", "تحقیق", "آموزش", "برنامه‌نویسی", "بهره‌وری", "نوشتن", "طراحی"]
+    category = st.selectbox("دسته‌بندی", categories, key="vd_skill_category")
+    installed = st.session_state.setdefault("vd_installed_skills", [])
+    filtered = [x for x in catalog if (category == "همه" or x["category"] == category)
+                and (not query.strip() or query.strip().lower() in (x["name"]+x["desc"]+x["category"]).lower())]
+    st.caption(f"{len(filtered)} مهارت آماده")
+    for i, skill in enumerate(filtered):
+        with st.container(border=True):
+            a, b = st.columns([4, 1])
+            with a:
+                st.markdown(f"**{skill['name']}** · `{skill['category']}`")
+                st.caption(skill["desc"])
+            with b:
+                if skill["name"] in installed:
+                    st.button("فعال", key=f"vd_skill_on_{i}", disabled=True, use_container_width=True)
+                elif st.button("نصب", key=f"vd_skill_install_{i}", use_container_width=True):
+                    installed.append(skill["name"])
+                    st.session_state[f"vd_skill_prompt_{skill['name']}"] = skill["prompt"]
+                    st.success(f"مهارت «{skill['name']}» نصب شد.")
+    st.divider()
+    st.markdown("#### مهارت‌های نصب‌شده")
+    if installed:
+        chosen = st.selectbox("مهارت فعال", installed, key="vd_skill_active")
+        st.code(st.session_state.get(f"vd_skill_prompt_{chosen}", ""), language="text")
+        if st.button("حذف از مهارت‌های نصب‌شده", key="vd_skill_uninstall"):
+            installed.remove(chosen)
+            st.rerun()
+    else:
+        st.caption("هنوز مهارتی نصب نشده است.")
+    st.divider()
+    st.markdown("#### ساخت مهارت شخصی")
+    with st.form("vd_skill_create_form"):
+        name = st.text_input("نام مهارت", max_chars=70)
+        description = st.text_input("توضیح کوتاه", max_chars=180)
+        instructions = st.text_area("دستورالعمل و رفتار مهارت", height=130, max_chars=8000)
+        create = st.form_submit_button("ساخت و ذخیره مهارت", type="primary", use_container_width=True)
+    if create:
+        if not name.strip() or not instructions.strip():
+            st.warning("نام و دستورالعمل مهارت را کامل کن.")
+        else:
+            skill_doc = f"# {name.strip()}\n\n{description.strip()}\n\n{instructions.strip()}"
+            try:
+                if db_ready():
+                    save_library_asset(name.strip(), "skill", skill_doc.encode("utf-8"), "text/markdown", "مهارت‌های شخصی")
+                installed.append(name.strip())
+                st.session_state[f"vd_skill_prompt_{name.strip()}"] = instructions.strip()
+                st.success("مهارت ساخته و به فهرست نصب‌شده اضافه شد." + (" نسخه‌ای در گنجینه حساب ذخیره شد." if db_ready() else " در این نشست در دسترس است؛ برای ماندگاری دائمی وارد حساب شو."))
+            except Exception as exc:
+                show_error("ذخیره مهارت ناموفق بود", exc)
+
 def render_yavar_workspace() -> None:
     st.markdown('<div class="vd-eyebrow">VARDAST PERSONAL AI</div><div class="vd-heading">🧠 یاور؛ دستیار شخصی تو</div>', unsafe_allow_html=True)
     st.markdown('<div class="vd-arcade-banner"><b>از آشفتگی تا نتیجه</b><span>برگه، تصویر، فایل یا هدف خود را بده؛ یاور برای فهمیدن، مرتب‌سازی و تبدیل آن به خروجی کمک می‌کند.</span></div>', unsafe_allow_html=True)
-    tabs = st.tabs(["گفتگو و تحلیل", "حافظه من", "مهارت‌ها", "مدیریت کارها"])
+    tabs = st.tabs(["گفتگو و تحلیل", "حافظه من", "بازار مهارت‌ها", "مدیریت کارها"])
     with tabs[0]:
         st.caption("برای تحلیل برگه‌های دست‌نویس یا نامرتب، تصویر یا PDF را در گفتگوی اصلی بارگذاری کن.")
         render_chat_workspace()
     with tabs[1]:
         render_profile_and_memory_settings()
     with tabs[2]:
-        render_practical_assistants()
-        render_agent_builder()
+        render_skills_marketplace()
+        with st.expander("سازنده دستیار تخصصی", expanded=False):
+            render_agent_builder()
     with tabs[3]:
         render_personal_manager()
 
@@ -7667,6 +7765,7 @@ def render_vardast_world() -> None:
     st.markdown('<div class="vd-academy-hero"><div class="vd-academy-kicker">YOUR AI WORKSPACE</div><h1>هر اتاق، یک توانایی تازه</h1><p>فضاهای تخصصی ور دست را از یک نقطه مدیریت کن.</p><div class="vd-academy-tags"><span>🤖 دستیارها</span><span>💻 برنامه‌نویسی</span><span>📚 آموزش</span><span>🔎 تحقیق</span><span>🎨 طراحی</span></div></div>', unsafe_allow_html=True)
     rooms = [
         ("🧠", "اتاق یاور", "دستیار شخصی، حافظه و تحلیل فایل", "یاور", ""),
+        ("✦", "بازار مهارت‌ها", "نصب و ساخت دستیارهای تخصصی", "یاور", ""),
         ("💬", "اتاق گفتگو", "پرسش، تصویر، فایل و صدا", "چت", ""),
         ("🎓", "اتاق آموزش", "آکادمی و معلم خصوصی", "آکادمی", ""),
         ("💻", "اتاق برنامه‌نویسی", "کدنویسی و رفع خطا", "ساختن", "استودیوی برنامه‌نویسی"),
