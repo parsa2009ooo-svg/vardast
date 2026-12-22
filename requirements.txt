@@ -13,3 +13,4 @@ python-bidi>=0.4.2
 google-genai>=1.0.0
 extra-streamlit-components>=0.1.81,<0.2.0
 cryptography>=42.0.0
+urllib3>=2.2.0
