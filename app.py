@@ -1940,9 +1940,9 @@ def delete_own_explore_post(image: dict[str, Any]) -> None:
             # The database row is gone; orphaned object cleanup can be retried by an admin.
             pass
 
-def render_explore_page() -> None:
-    st.markdown('<div class="vd-eyebrow">VARDAST COMMUNITY</div><div class="vd-heading">اکسپلور آثار وردست</div>', unsafe_allow_html=True)
-    st.caption("۱۸ اثر تازه منتشرشده؛ برای سبک ماندن صفحه، آثار به‌صورت مرحله‌ای نمایش داده می‌شوند.")
+def render_explore_images_page() -> None:
+    st.markdown('<div class="vd-eyebrow">VARDAST IMAGE GALLERY</div><div class="vd-heading">اکسپلور تصاویر</div>', unsafe_allow_html=True)
+    st.caption("گالری عمومی تصاویر ساخته‌شده توسط اعضای ور دست؛ با امکان پسندیدن، دیدگاه و دریافت تصویر.")
     if not db_ready():
         st.info("برای دیدن و تعامل با آثار، وارد حساب کاربری شو.")
         return
@@ -2028,6 +2028,161 @@ def render_explore_page() -> None:
                     except Exception as exc:
                         st.caption(f"دیدگاه‌ها فعلاً در دسترس نیستند: {str(exc)[:100]}")
 
+
+
+VARDAST_GAMES_BUCKET = os.getenv("VARDAST_GAMES_BUCKET", "vardast-games").strip()
+
+
+def publish_community_game(title: str, description: str, genre: str, html_source: str) -> None:
+    """Publish a playable HTML game to the public Vardast community."""
+    if not db_ready():
+        raise RuntimeError("برای انتشار بازی باید وارد حساب کاربری شوی.")
+    title = re.sub(r"\s+", " ", title or "").strip()[:120]
+    description = re.sub(r"\s+", " ", description or "").strip()[:1200]
+    if len(title) < 2:
+        raise ValueError("نام بازی باید دست‌کم دو حرف داشته باشد.")
+    if len(html_source.encode("utf-8")) > 4 * 1024 * 1024:
+        raise ValueError("حجم فایل بازی نباید بیشتر از ۴ مگابایت باشد.")
+    if "<html" not in html_source.lower() or "<script" not in html_source.lower():
+        raise ValueError("فایل باید یک بازی HTML کامل و قابل اجرا باشد.")
+    if re.search(r"(?:sk-[A-Za-z0-9_-]{16,}|SUPABASE_SERVICE_ROLE_KEY|GROQ_API_KEY|OPENAI_API_KEY)", html_source, re.I):
+        raise ValueError("در کد بازی نشانه‌ای شبیه کلید محرمانه پیدا شد؛ پیش از انتشار آن را حذف کن.")
+    object_path = f"{current_user_id()}/{uuid.uuid4().hex}.html"
+    storage = supabase.storage.from_(VARDAST_GAMES_BUCKET)
+    storage.upload(object_path, html_source.encode("utf-8"), file_options={
+        "content-type": "text/html; charset=utf-8", "upsert": "false"
+    })
+    try:
+        result = supabase.table("explore_games").insert({
+            "owner_id": str(current_user_id()),
+            "owner_label": current_nickname() or "سازنده ور دست",
+            "title": title, "description": description,
+            "genre": str(genre or "سه‌بعدی")[:60],
+            "object_path": object_path, "bucket": VARDAST_GAMES_BUCKET,
+            "mime_type": "text/html", "file_size": len(html_source.encode("utf-8")),
+        }).execute()
+        if not result.data:
+            raise RuntimeError("اطلاعات بازی در پایگاه داده ثبت نشد.")
+    except Exception:
+        try: storage.remove([object_path])
+        except Exception: pass
+        raise
+
+
+def _community_game_html(game: dict[str, Any]) -> str:
+    raw = supabase.storage.from_(game.get("bucket") or VARDAST_GAMES_BUCKET).download(game["object_path"])
+    return raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
+
+
+def render_game_community_page() -> None:
+    st.markdown('<div class="vd-eyebrow">VARDAST PLAY NETWORK</div><div class="vd-heading">جهان بازی‌های ور دست</div>', unsafe_allow_html=True)
+    st.markdown('<div class="vd-arcade-banner"><b>بازی بساز؛ منتشر کن؛ وارد جهان دیگران شو.</b><span>یک جامعه برای سازندگان بازی؛ هر بازی یک صفحه اختصاصی، اجرای درون‌برنامه‌ای، امتیاز و بازخورد دارد.</span></div>', unsafe_allow_html=True)
+    if not db_ready():
+        st.info("برای اجرای بازی‌ها و انتشار ساخته‌ها، ابتدا وارد حساب کاربری شو.")
+        return
+    c1, c2, c3 = st.columns(3)
+    with c1: st.metric("حالت جامعه", "عمومی")
+    with c2: st.metric("هویت سازنده", "نام مستعار")
+    with c3: st.metric("بازخورد", "امتیاز + دیدگاه")
+    search = st.text_input("جست‌وجوی بازی‌ها", key="vd_game_community_search", placeholder="نام بازی یا سبک...")
+    sort = st.selectbox("مرتب‌سازی", ["جدیدترین", "بیشترین پسند", "بالاترین امتیاز"], key="vd_game_community_sort")
+    try:
+        games = (supabase.table("explore_games")
+                 .select("id,owner_id,owner_label,title,description,genre,object_path,bucket,file_size,created_at")
+                 .order("created_at", desc=True).limit(60).execute()).data or []
+    except Exception as exc:
+        st.error("بخش بازی‌های اجتماعی هنوز به پایگاه داده متصل نشده است. مهاجرت SQL همراه این نسخه باید در Supabase اجرا شود.")
+        st.caption(str(exc)[:220])
+        return
+    if search.strip():
+        term = search.strip().casefold()
+        games = [g for g in games if term in (str(g.get("title", "")) + " " + str(g.get("description", "")) + " " + str(g.get("genre", ""))).casefold()]
+    if not games:
+        st.info("هنوز بازی‌ای منتشر نشده. اولین بازی را از استودیوی بازی‌سازی منتشر کن.")
+        if st.button("رفتن به استودیوی بازی‌سازی", type="primary", use_container_width=True):
+            st.session_state.vd_tab = "ساختن"
+            st.session_state.vd_create_tool = "استودیوی بازی‌سازی"
+            st.rerun()
+        return
+    try: like_rows = supabase.table("explore_game_likes").select("game_id,user_id").limit(8000).execute().data or []
+    except Exception: like_rows = []
+    try: rating_rows = supabase.table("explore_game_ratings").select("game_id,user_id,stars").limit(8000).execute().data or []
+    except Exception: rating_rows = []
+    if sort == "بیشترین پسند":
+        games.sort(key=lambda g: sum(1 for x in like_rows if str(x.get("game_id")) == str(g["id"])), reverse=True)
+    elif sort == "بالاترین امتیاز":
+        def _avg_rating(g):
+            vals = [int(x.get("stars", 0)) for x in rating_rows if str(x.get("game_id")) == str(g["id"])]
+            return (sum(vals) / len(vals)) if vals else 0
+        games.sort(key=_avg_rating, reverse=True)
+    for game in games:
+        gid = str(game["id"])
+        likes = [x for x in like_rows if str(x.get("game_id")) == gid]
+        ratings = [int(x.get("stars", 0)) for x in rating_rows if str(x.get("game_id")) == gid]
+        avg = (sum(ratings) / len(ratings)) if ratings else 0
+        with st.container(border=True):
+            left, right = st.columns([3, 1])
+            with left:
+                st.markdown(f"### {html.escape(str(game.get('title') or 'بازی بدون نام'))}")
+                st.caption(f"سازنده: {html.escape(str(game.get('owner_label') or 'سازنده ور دست'))} · {html.escape(str(game.get('genre') or 'بازی'))} · {str(game.get('created_at') or '')[:10]}")
+                if game.get("description"): st.write(str(game["description"])[:1200])
+            with right:
+                st.metric("پسند", len(likes))
+                st.metric("امتیاز", f"{avg:.1f}/5" if ratings else "بدون امتیاز")
+            if st.button("▶ اجرای بازی", key=f"vd_play_community_game_{gid}", type="primary", use_container_width=True):
+                st.session_state["vd_community_playing"] = gid
+            if st.session_state.get("vd_community_playing") == gid:
+                try:
+                    st.markdown("#### فضای اجرای بازی")
+                    components.html(_community_game_html(game), height=820, scrolling=False)
+                    st.caption("بازی در قاب جداگانه مرورگر اجرا می‌شود. بازی‌هایی که از CDN استفاده می‌کنند به اینترنت نیاز دارند.")
+                except Exception as exc: st.error(f"اجرای بازی ممکن نشد: {str(exc)[:220]}")
+                if st.button("بستن بازی", key=f"vd_close_community_game_{gid}"):
+                    st.session_state["vd_community_playing"] = ""
+                    st.rerun()
+            a, b, c = st.columns([1, 1, 2])
+            uid = str(current_user_id())
+            is_liked = any(str(x.get("user_id")) == uid for x in likes)
+            with a:
+                if st.button("♥ پسندیدم" if is_liked else "♡ پسندیدن", key=f"vd_game_like_{gid}", use_container_width=True):
+                    try:
+                        if is_liked: supabase.table("explore_game_likes").delete().eq("game_id", gid).eq("user_id", uid).execute()
+                        else: supabase.table("explore_game_likes").insert({"game_id": gid, "user_id": uid}).execute()
+                        st.rerun()
+                    except Exception as exc: st.warning(f"ثبت پسند ناموفق بود: {str(exc)[:120]}")
+            with b:
+                existing = next((x for x in rating_rows if str(x.get("user_id")) == uid and str(x.get("game_id")) == gid), None)
+                chosen = st.selectbox("امتیاز", [1,2,3,4,5], index=(int(existing.get("stars", 5))-1 if existing else 4), key=f"vd_game_rate_select_{gid}", label_visibility="collapsed")
+                if st.button("ثبت امتیاز", key=f"vd_game_rate_{gid}", use_container_width=True):
+                    try:
+                        if existing: supabase.table("explore_game_ratings").update({"stars": int(chosen)}).eq("game_id", gid).eq("user_id", uid).execute()
+                        else: supabase.table("explore_game_ratings").insert({"game_id": gid, "user_id": uid, "stars": int(chosen)}).execute()
+                        st.rerun()
+                    except Exception as exc: st.warning(f"ثبت امتیاز ناموفق بود: {str(exc)[:120]}")
+            with c:
+                if str(game.get("owner_id")) == uid and st.button("حذف بازی من", key=f"vd_game_delete_{gid}", use_container_width=True):
+                    try:
+                        supabase.table("explore_games").delete().eq("id", gid).eq("owner_id", uid).execute()
+                        try: supabase.storage.from_(game.get("bucket") or VARDAST_GAMES_BUCKET).remove([game["object_path"]])
+                        except Exception: pass
+                        st.session_state["vd_community_playing"] = ""
+                        st.success("بازی از جهان ور دست حذف شد.")
+                        st.rerun()
+                    except Exception as exc: st.warning(f"حذف بازی ناموفق بود: {str(exc)[:120]}")
+            try:
+                comments = (supabase.table("explore_game_comments").select("id,display_name,body,created_at")
+                            .eq("game_id", gid).order("created_at", desc=False).limit(30).execute()).data or []
+                with st.expander(f"بازخورد و دیدگاه‌ها ({len(comments)})", expanded=False):
+                    for comment in comments:
+                        st.markdown(f"**{html.escape(str(comment.get('display_name') or 'بازیکن'))}:** {html.escape(str(comment.get('body') or ''))}")
+                    with st.form(f"vd_game_comment_form_{gid}", clear_on_submit=True):
+                        body = st.text_area("بازخوردت درباره این بازی", max_chars=1200, key=f"vd_game_comment_{gid}", height=75)
+                        if st.form_submit_button("ارسال بازخورد", use_container_width=True):
+                            if body.strip():
+                                supabase.table("explore_game_comments").insert({"game_id": gid, "user_id": uid, "body": body.strip(), "display_name": current_nickname() or "بازیکن"}).execute()
+                                st.rerun()
+                            else: st.warning("متن بازخورد را بنویس.")
+            except Exception as exc: st.caption(f"دیدگاه‌ها در دسترس نیستند: {str(exc)[:100]}")
 
 def render_personal_library() -> None:
     st.markdown("### گنجینه")
@@ -2422,7 +2577,7 @@ def render_sidebar() -> None:
             ("⌂", "خانه", "خانه"), ("◌", "گفتگو", "چت"),
             ("🧠", "یاور", "یاور"), ("🌍", "جهان ور دست", "جهان"),
             ("✦", "ساختن", "ساختن"), ("▤", "گنجینه", "گنجینه"),
-            ("◈", "اکسپلور", "اکسپلور"), ("🎮", "بازی‌ها", "بازی‌ها"), ("⌘", "آکادمی", "آکادمی"), ("⚙", "تنظیمات", "تنظیمات"),
+            ("▧", "اکسپلور تصاویر", "اکسپلور تصاویر"), ("🎮", "جهان بازی‌ها", "جهان بازی‌ها"), ("◈", "بازی‌های داخلی", "بازی‌ها"), ("⌘", "آکادمی", "آکادمی"), ("⚙", "تنظیمات", "تنظیمات"),
         ]
         for symbol, label, target in nav_items:
             active = st.session_state.get("vd_tab", "خانه") == target
@@ -6303,7 +6458,7 @@ def render_game_studio() -> None:
         game_name = st.text_input("نام بازی", key="game_studio_name", placeholder="مثلاً ماجراجویی کوچک")
         genre = st.selectbox(
             "سبک بازی",
-            ["معمایی", "سکوبازی دوبعدی ساده", "حدس عدد", "آموزشی و پرسش‌وپاسخ", "واکنشی و امتیازی", "کارت و حافظه", "سفارشی"],
+            ["سه‌بعدی مسابقه ماشین سایبرپانک", "سه‌بعدی شوتر اول‌شخص ربات‌ها", "سه‌بعدی مبارزه سامورایی سایبری", "سه‌بعدی ماجراجویی جهان‌باز", "معمایی", "سکوبازی دوبعدی ساده", "حدس عدد", "آموزشی و پرسش‌وپاسخ", "واکنشی و امتیازی", "کارت و حافظه", "سفارشی"],
             key="game_studio_genre",
         )
     with c2:
@@ -6323,26 +6478,45 @@ def render_game_studio() -> None:
         if not mechanics.strip():
             st.warning("قوانین و هدف بازی را توضیح بده.")
         else:
-            prompt = f"""یک بازی کامل و قابل بازی در قالب یک فایل HTML5 خودبسنده بساز.
+            is_3d_game = genre.startswith("سه‌بعدی")
+            if genre == "سه‌بعدی مسابقه ماشین سایبرپانک":
+                special_spec = """بازی مسابقه ماشین در شهر سایبرپانک شبانه باشد: جاده تاریک با خطوط نئونی، مه، سطح خیس با بازتاب تقریبی، باران سه‌بعدی، ماشین ساخته‌شده از هندسه‌های ترکیبی با چراغ عقب قرمز. کنترل WASD و کنترل لمسی، دوربین تعقیبی پویا با لرزش ملایم سرعت بالا، حلقه‌های انرژی قابل جمع‌آوری، موانع، امتیاز و تایمر سرعت. صدای موتور و بوق با Web Audio API."""
+            elif genre == "سه‌بعدی شوتر اول‌شخص ربات‌ها":
+                special_spec = """FPS علمی‌تخیلی غیرگرافیکی: دفاع از پایگاه سایبری در برابر ربات‌های مهاجم. اسلحه اول‌شخص پایین صفحه، نور آبی/صورتی، افکت شلیک و ذرات محوشدن ربات‌ها، اسکن‌لاین و Vignette. حرکت WASD، نشانه‌گیری موس و کنترل لمسی جایگزین، شلیک کلیک چپ/دکمه، ۱۰ ربات در هر موج، هر ربات ۳ واحد انرژی، امتیاز، موج‌های بی‌پایان و افزایش تدریجی سرعت دشمنان. صدای تولیدشده با Web Audio API. بدون خون یا جزئیات خشن."""
+            elif genre == "سه‌بعدی مبارزه سامورایی سایبری":
+                special_spec = """Boss Duel شمشیرزنی سامورایی سایبری روی پشت‌بام برج در باران شبانه. نورپردازی کنتراست بالا، باران سه‌بعدی، شمشیرهای انرژی درخشان، جرقه‌های انتزاعی هنگام برخورد، سایه‌ها و دوربین سینمایی با آهسته‌سازی کوتاه هنگام ضربه. WASD، جاخالی Space، ضربه کلیک چپ/دکمه لمسی، هوش مصنوعی حریف با تعقیب و حمله، نوار انرژی هر دو و پیروزی با صفرشدن انرژی حریف. بدون خون و نمایش آسیب گرافیکی."""
+            else:
+                special_spec = """یک ماجراجویی سه‌بعدی قابل کاوش با محیط متمایز، مأموریت کوتاه، آیتم‌های قابل جمع‌آوری و پایان مشخص بساز."""
+            technical_spec = ("""- از Three.js از طریق CDN رسمی استفاده کن؛ اگر CDN بارگذاری نشد، پیام خطای خوانا نشان بده.
+- کل HTML/CSS/JavaScript در همین فایل index.html باشد؛ مدل یا فایل دارایی جداگانه لازم نباشد.
+- صحنه واقعی WebGL سه‌بعدی، نورها، مه/ذرات، هندسه‌های ساخته‌شده در کد و حلقه انیمیشن requestAnimationFrame داشته باشد.
+- در بازی‌های مناسب، امکان تغییر زاویه دوربین (اول‌شخص/سوم‌شخص یا تعقیبی/کاپوت) با دکمه HUD فراهم باشد.
+- قاب بازی دست‌کم ۹۰vh و تمام‌عرض باشد؛ رزولوشن و pixel ratio را برای موبایل بهینه کن.
+- کنترل صفحه‌کلید و دکمه‌های لمسی بزرگ، HUD خوانا، منوی شروع/توقف/شروع مجدد و تنظیم صدا داشته باشد.
+- مدیریت resize، جلوگیری از اسکرول ناخواسته و کنترل نرخ فریم/مصرف منابع موبایل را پیاده کن.
+- هیچ سرور، API key، ورود یا سرویس پولی لازم نباشد.""" if is_3d_game else """- تمام HTML، CSS و JavaScript در یک فایل باشد.
+- بازی در مرورگر موبایل و دسکتاپ کار کند و کنترل لمسی مناسب داشته باشد.
+- صفحه شروع، راهنمای کوتاه، امتیاز یا وضعیت بازی و دکمه شروع مجدد داشته باشد.
+- بازی واقعاً قابل تعامل باشد؛ صرفاً تصویر یا توضیح نباشد.
+- هیچ فایل خارجی، کتابخانه خارجی، شبکه، حساب کاربری یا API key لازم نباشد.""")
+            prompt = f"""یک بازی کامل و واقعاً قابل بازی در قالب یک فایل HTML5 خودبسنده بساز.
 نام: {game_name or 'بازی ور دست'}
 سبک: {genre}
 پیچیدگی: {difficulty}
 ظاهر: {visual_style}
-قوانین و امکانات:
+شرح اختصاصی بازی:
+{special_spec}
+قوانین و امکانات اضافه از طرف سازنده:
 {mechanics}
 الزامات فنی و کیفیت:
-- تمام HTML، CSS و JavaScript در یک فایل باشد.
-- بازی در مرورگر موبایل و دسکتاپ کار کند و کنترل لمسی مناسب داشته باشد.
-- صفحه شروع، راهنمای کوتاه، امتیاز یا وضعیت بازی و دکمه شروع مجدد داشته باشد.
-- بازی واقعاً قابل تعامل باشد؛ صرفاً تصویر یا توضیح نباشد.
-- هیچ فایل خارجی، کتابخانه خارجی، شبکه، حساب کاربری یا API key لازم نباشد.
-- کد خوانا و دارای توضیح‌های کوتاه باشد.
+{technical_spec}
+- کد خوانا، کامل و بدون تابع ناقص یا placeholder باشد.
 - از محتوای مناسب همه سنین استفاده کن.
-- فقط کد HTML کامل را در یک بلوک ```html برگردان.
+- فقط کد HTML کامل را در یک بلوک ```html برگردان؛ هیچ توضیحی بیرون کد ننویس.
 """
             try:
                 with st.spinner("در حال ساخت نمونه بازی..."):
-                    raw = advanced_ai(prompt, 0.45, 6000)
+                    raw = advanced_ai(prompt, 0.45, 9000)
                 game_html = _extract_code_block(raw, "html")
 
                 if "<html" not in game_html.lower() and "<!doctype" not in game_html.lower():
@@ -6355,7 +6529,7 @@ def render_game_studio() -> None:
         auto_save_generated_asset("game_studio", "بازی ساخته‌شده", game_html, "text/html", "website", "پروژه‌ها")
         st.markdown("### پیش‌نمایش و اجرای بازی")
         try:
-            components.html(game_html, height=680, scrolling=True)
+            components.html(game_html, height=820, scrolling=False)
         except Exception as exc:
             st.warning(f"پیش‌نمایش در این محیط نمایش داده نشد: {str(exc)[:180]}")
         with st.expander("مشاهده و ویرایش کد بازی"):
@@ -6368,7 +6542,19 @@ def render_game_studio() -> None:
                 key="game_studio_html_download",
                 use_container_width=True,
             )
-        st.caption("فایل HTML را می‌توانی در مرورگر باز کنی. برای تبدیل به اپ موبایل یا انتشار فروشگاهی، مرحله بسته‌بندی جداگانه لازم است.")
+        st.markdown("#### انتشار در جهان بازی‌های ور دست")
+        publish_title = st.text_input("نام نمایشی بازی", value=st.session_state.get("game_studio_name") or "بازی تازه من", max_chars=120, key="vd_game_publish_title")
+        publish_desc = st.text_area("توضیحات و راهنمای بازی برای دیگران", key="vd_game_publish_description", height=90, max_chars=1200, placeholder="هدف بازی، کنترل‌ها و ویژگی‌های خاص را توضیح بده...")
+        publish_genre = st.selectbox("دسته بازی", ["سه‌بعدی", "مسابقه‌ای", "اکشن علمی‌تخیلی", "ماجراجویی", "معمایی", "آموزشی", "سایر"], key="vd_game_publish_genre")
+        if st.button("🚀 انتشار عمومی بازی با نام مستعار", type="primary", key="vd_game_publish_button", use_container_width=True):
+            try:
+                publish_community_game(publish_title, publish_desc, publish_genre, st.session_state.get("game_studio_html_editor", st.session_state.get("game_studio_html", "")))
+                st.success("بازی منتشر شد و با نام مستعارت در جهان بازی‌های ور دست قرار گرفت.")
+                st.session_state.vd_tab = "جهان بازی‌ها"
+                st.rerun()
+            except Exception as exc:
+                show_error("انتشار بازی ناموفق بود", exc)
+        st.caption("برای انتشار عمومی، مهاجرت پایگاه داده و Bucket عمومی بازی‌ها باید یک‌بار در Supabase راه‌اندازی شوند.")
 
 
 
@@ -6655,7 +6841,7 @@ function cameraUpdate(){if(first){const dir=new THREE.Vector3(Math.sin(yaw),pitc
 let prev=performance.now();function animate(now){requestAnimationFrame(animate);const dt=Math.min(.04,(now-prev)/1000);prev=now;frame++;update(dt);cameraUpdate();renderer.render(scene,camera)}
 $('load').style.display='none';hud();animate(performance.now());window.addEventListener('resize',()=>{const w=canvas.clientWidth||900;renderer.setSize(w,w*510/900,false);camera.aspect=900/510;camera.updateProjectionMatrix()});
 </script></body></html>'''.replace('__CONFIG__', cfg)
-    components.html(game_html, height=735, scrolling=False)
+    components.html(game_html, height=850, scrolling=False)
     st.caption("بازی‌ها با Three.js و WebGL داخل مرورگر اجرا می‌شوند. برای بهترین کیفیت، مرورگر به‌روز و شتاب‌دهی گرافیکی فعال باشد؛ رکورد آنلاین این نسخه هنوز متصل نشده است.")
 
 
@@ -6685,6 +6871,58 @@ def render_vardast_minigame() -> None:
         '''
         components.html(game_html, height=205, scrolling=False)
 
+
+
+def render_innovation_lab() -> None:
+    """Two cross-app tools: idea-to-blueprint and AI quality inspector."""
+    st.markdown("#### ✦ آزمایشگاه نوآوری ور دست")
+    st.caption("دو ابزار تازه برای تبدیل ایده به محصول و پیدا کردن ایرادهای خروجی‌ها؛ مستقل از بخش بازی‌ها.")
+    idea_tab, audit_tab = st.tabs(["🚀 کارخانه ایده تا محصول", "🛡️ بازرس هوشمند خروجی"])
+    with idea_tab:
+        idea = st.text_area("ایده یا مشکلی که می‌خواهی حل کنی", key="vd_innovation_idea", height=90,
+                            placeholder="مثلاً یک سرویس ساده برای کمک به دانش‌آموزها...")
+        audience = st.text_input("مخاطب اصلی", key="vd_innovation_audience", placeholder="مثلاً دانش‌آموزان و معلم‌ها")
+        limits = st.text_input("محدودیت‌ها", key="vd_innovation_limits", placeholder="مثلاً بودجه کم، موبایل‌محور، اینترنت ضعیف")
+        if st.button("ساخت نقشه راه محصول", key="vd_innovation_build", type="primary", use_container_width=True):
+            if not idea.strip():
+                st.warning("اول ایده را بنویس.")
+            else:
+                prompt = f"""برای این ایده یک نقشه راه اجرایی دقیق و واقع‌بینانه تهیه کن.
+ایده: {idea[:3000]}
+مخاطب: {audience[:300]}
+محدودیت‌ها: {limits[:500]}
+خروجی فارسی و با این بخش‌ها باشد: تعریف محصول و ارزش پیشنهادی، سه قابلیت اصلی MVP، دو قابلیت متمایز، مسیر ساخت در ۴ مرحله، فناوری‌های مناسب و گزینه‌های رایگان، مدل داده و حریم خصوصی، ریسک‌ها و راه کاهش آن‌ها، معیارهای سنجش موفقیت، برنامه ۳۰ روزه هفته‌به‌هفته. هزینه و توانایی سرویس‌ها را جعل نکن؛ موارد نامطمئن را مشخص کن. پاسخ باید عملی و قابل اجرا باشد."""
+                try:
+                    with st.spinner("در حال طراحی نقشه راه..."):
+                        st.session_state["vd_innovation_blueprint"] = advanced_ai(prompt, 0.35, 5000)
+                except Exception as exc:
+                    show_error("ساخت نقشه راه ناموفق بود", exc)
+        blueprint = st.session_state.get("vd_innovation_blueprint", "")
+        if blueprint:
+            st.markdown(blueprint)
+            st.download_button("دریافت نقشه راه", blueprint, file_name="vardast_product_blueprint.md", mime="text/markdown", key="vd_innovation_blueprint_download", use_container_width=True)
+    with audit_tab:
+        artifact = st.text_area("متن، کد یا طرحی که باید بررسی شود", key="vd_quality_input", height=150,
+                                placeholder="کد یا متن خروجی را اینجا قرار بده...")
+        audit_type = st.selectbox("نوع بررسی", ["بررسی جامع", "کد و امنیت", "تجربه کاربری و موبایل", "دقت محتوا و نگارش", "معماری و قابلیت توسعه"], key="vd_quality_type")
+        if st.button("اجرای بازرسی هوشمند", key="vd_quality_run", type="primary", use_container_width=True):
+            if len(artifact.strip()) < 20:
+                st.warning("برای بررسی دقیق‌تر، متن یا کد بیشتری وارد کن.")
+            else:
+                prompt = f"""این خروجی را با رویکرد مهندسی و دقیق بررسی کن.
+نوع بررسی: {audit_type}
+محتوا:
+{artifact[:18000]}
+گزارش را فارسی و در قالب: خلاصه وضعیت، ایرادهای بحرانی، ایرادهای متوسط، نقاط قوت، پیشنهادهای اصلاحی اولویت‌بندی‌شده و چک‌لیست آزمون بنویس. هیچ تستی را اجراشده ادعا نکن؛ فقط از روی متن موجود تحلیل کن. اگر چیزی قابل تشخیص نیست صریح بگو."""
+                try:
+                    with st.spinner("در حال بررسی خروجی..."):
+                        st.session_state["vd_quality_report"] = advanced_ai(prompt, 0.2, 4500)
+                except Exception as exc:
+                    show_error("بازرسی هوشمند ناموفق بود", exc)
+        report = st.session_state.get("vd_quality_report", "")
+        if report:
+            st.markdown(report)
+            st.download_button("دریافت گزارش بازرسی", report, file_name="vardast_quality_report.md", mime="text/markdown", key="vd_quality_download", use_container_width=True)
 
 def render_home_workspace() -> None:
     st.markdown(
@@ -6724,6 +6962,7 @@ def render_home_workspace() -> None:
                 # Do not mutate vd_home_quick_prompt here: Streamlit owns that
                 # widget key after text_input has been instantiated.
                 safe_rerun()
+    render_innovation_lab()
     st.markdown("#### فضاهای ور دست")
     cards = [
         ("💬", "گفتگوی هوشمند", "پرسش، فایل، تصویر و صدا", "چت", ""),
@@ -7761,8 +8000,10 @@ def main() -> None:
         st.caption("فقط فایل‌ها، تصاویر و خروجی‌های ذخیره‌شده حساب خودت.")
         render_personal_library()
         return
-    if tab=="اکسپلور":
-        render_explore_page(); return
+    if tab=="اکسپلور تصاویر":
+        render_explore_images_page(); return
+    if tab=="جهان بازی‌ها":
+        render_game_community_page(); return
     if tab=="بازی‌ها":
         render_games_arcade(); return
     if tab=="آکادمی":
