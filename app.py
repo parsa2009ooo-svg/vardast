@@ -76,7 +76,7 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 APP_NAME = "ور دست"
-APP_VERSION = "Vardast 7.5 | Premium Arcade + Icon Dock + AI Suite"
+APP_VERSION = "Vardast 7.6 | Playable 2D Platformer + Mobile Dock"
 CREATOR = "سید محمد پارسا حسینی"
 MAX_PDF_BYTES = 30 * 1024 * 1024
 MAX_TEXT_BYTES = 20 * 1024 * 1024
@@ -6390,6 +6390,7 @@ GAME_DEFINITIONS = {
     "جغرافیا": "کشورها و پایتخت‌ها را بشناس",
     "درست یا نادرست": "دانسته‌ها را سریع ارزیابی کن",
     "سنگ کاغذ قیچی": "در برابر رایانه بازی کن",
+    "سکوبازی دوبعدی": "ماجراجویی سکوبازی با پرش، سکه و موانع؛ قابل بازی با لمس و صفحه‌کلید",
     "واژه مترادف": "هم‌معنی واژه‌ها را پیدا کن",
     "محاسبه ذهنی": "جمع و تفریق سریع انجام بده",
     "حافظه عددی": "دنباله اعداد را به خاطر بسپار",
@@ -6555,6 +6556,58 @@ def _render_premium_arcade_game(game: str, state: dict) -> None:
         state.clear(); st.rerun()
 
 
+def _render_2d_platformer() -> None:
+    # Self-contained playable 2D platformer with keyboard and touch controls.
+    st.markdown("### ⚡ ماجراجویی دوبعدی ور دست")
+    st.caption("با دکمه‌های لمسی حرکت کن؛ روی پرش بزن تا از موانع عبور کنی و سکه‌ها را جمع کنی.")
+    game_html = r'''
+<!doctype html><html lang="fa"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<style>
+*{box-sizing:border-box}html,body{margin:0;padding:0;background:transparent;color:#edf4ff;font-family:Tahoma,Arial,sans-serif;touch-action:pan-y}
+.wrap{padding:10px;border:1px solid #d9ad5a66;border-radius:20px;background:linear-gradient(145deg,#142b4b,#091626);box-shadow:0 12px 30px #0005}
+.top{display:flex;justify-content:space-between;gap:8px;align-items:center;font-size:13px;margin:0 2px 9px;color:#f1d18e}.top b{color:#fff}
+canvas{display:block;width:100%;height:auto;aspect-ratio:800/360;border-radius:14px;background:#10233e;border:1px solid #ffffff20;touch-action:none}
+.controls{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px;direction:ltr}
+.group{display:flex;gap:9px}.ctl,.restart{border:1px solid #e6c17b66;background:linear-gradient(145deg,#29486e,#172c49);color:#fff;border-radius:14px;min-width:58px;height:48px;font-size:22px;font-weight:bold;box-shadow:inset 0 1px #ffffff20;touch-action:none}
+.ctl:active,.restart:active{transform:scale(.96);background:#b98536}.jump{min-width:88px;background:linear-gradient(145deg,#f1ce83,#c28a38);color:#17263d}.restart{font-size:13px;min-width:74px;height:40px}
+.help{font-size:11px;color:#b7c9df;text-align:center;margin-top:8px}
+</style></head><body><div class="wrap"><div class="top"><span>مرحله <b id="level">۱</b></span><span>سکه‌ها: <b id="coins">۰</b></span><span id="status">آماده‌ای؟</span></div>
+<canvas id="game" width="800" height="360" aria-label="بازی سکوبازی دوبعدی"></canvas>
+<div class="controls"><div class="group"><button class="ctl" id="left">◀</button><button class="ctl" id="right">▶</button></div><button class="ctl jump" id="jump">پرش ⤴</button><button class="restart" id="restart">شروع مجدد</button></div>
+<div class="help">رایانه: کلیدهای جهت‌دار یا A و D برای حرکت، Space برای پرش · موبایل: دکمه‌های پایین</div></div>
+<script>
+(()=>{
+const c=document.getElementById('game'),ctx=c.getContext('2d'),W=800,H=360;
+const ui={coins:document.getElementById('coins'),status:document.getElementById('status'),level:document.getElementById('level')};
+const keys={left:false,right:false};let player, platforms, coins, hazards, camera, score, ended, won, frame;
+function reset(){player={x:55,y:245,w:27,h:34,vx:0,vy:0,on:false};platforms=[{x:0,y:305,w:800,h:55},{x:150,y:255,w:105,h:15},{x:310,y:220,w:110,h:15},{x:485,y:265,w:110,h:15},{x:650,y:220,w:120,h:15},{x:840,y:300,w:240,h:60},{x:960,y:245,w:100,h:15},{x:1130,y:210,w:120,h:15},{x:1320,y:300,w:260,h:60}];coins=[{x:190,y:222},{x:350,y:187},{x:530,y:232},{x:700,y:187},{x:990,y:212},{x:1180,y:177},{x:1400,y:260}];hazards=[{x:270,y:286,w:28,h:19},{x:600,y:286,w:30,h:19},{x:1080,y:281,w:30,h:19}];camera=0;score=0;ended=false;won=false;frame=0;ui.coins.textContent='۰';ui.status.textContent='حرکت کن!';}
+function fa(n){return String(n).replace(/[0-9]/g,d=>'۰۱۲۳۴۵۶۷۸۹'[+d])}
+function bindHold(id,key){const b=document.getElementById(id);const on=e=>{e.preventDefault();keys[key]=true};const off=e=>{e.preventDefault();keys[key]=false};b.addEventListener('pointerdown',on);['pointerup','pointercancel','pointerleave'].forEach(t=>b.addEventListener(t,off));}
+bindHold('left','left');bindHold('right','right');const jump=()=>{if(player.on&&!ended&&!won){player.vy=-11.8;player.on=false}};const jb=document.getElementById('jump');jb.addEventListener('pointerdown',e=>{e.preventDefault();jump()});
+document.getElementById('restart').onclick=reset;
+window.addEventListener('keydown',e=>{if(['ArrowLeft','ArrowRight',' ','a','d','A','D'].includes(e.key))e.preventDefault();if(e.key==='ArrowLeft'||e.key.toLowerCase()==='a')keys.left=true;if(e.key==='ArrowRight'||e.key.toLowerCase()==='d')keys.right=true;if(e.key===' '||e.key==='ArrowUp'||e.key==='w')jump()});window.addEventListener('keyup',e=>{if(e.key==='ArrowLeft'||e.key.toLowerCase()==='a')keys.left=false;if(e.key==='ArrowRight'||e.key.toLowerCase()==='d')keys.right=false});
+function rect(x,y,w,h,r,color){ctx.fillStyle=color;ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fill()}
+function draw(){ctx.clearRect(0,0,W,H);let sky=ctx.createLinearGradient(0,0,0,H);sky.addColorStop(0,'#102b50');sky.addColorStop(1,'#1b3553');ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
+for(let i=0;i<18;i++){let x=((i*83-camera*.18)%W+W)%W;ctx.fillStyle='#ffffff55';ctx.beginPath();ctx.arc(x,25+(i*37)%125,1.5,0,Math.PI*2);ctx.fill()}
+ctx.save();ctx.translate(-camera,0);
+platforms.forEach(p=>{rect(p.x,p.y,p.w,p.h,7,'#284c70');rect(p.x,p.y,p.w,5,3,'#d9ad5a')});
+hazards.forEach(h=>{ctx.fillStyle='#e77b63';ctx.beginPath();ctx.moveTo(h.x,h.y+h.h);ctx.lineTo(h.x+h.w/2,h.y);ctx.lineTo(h.x+h.w,h.y+h.h);ctx.fill()});
+coins.forEach(q=>{if(q.got)return;ctx.fillStyle='#f3c96e';ctx.beginPath();ctx.arc(q.x,q.y,8,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#fff0b8';ctx.lineWidth=2;ctx.stroke()});
+rect(player.x,player.y,player.w,player.h,8,'#e6b75f');rect(player.x+6,player.y+8,5,5,2,'#172b46');rect(player.x+17,player.y+8,5,5,2,'#172b46');rect(player.x+6,player.y+25,15,5,2,'#a86d2d');
+ctx.restore();
+if(ended||won){ctx.fillStyle='#071426cc';ctx.fillRect(0,0,W,H);ctx.textAlign='center';ctx.fillStyle='#f4d48d';ctx.font='bold 30px Tahoma';ctx.fillText(won?'مرحله را بردی!':'دوباره تلاش کن',W/2,H/2-8);ctx.fillStyle='#fff';ctx.font='16px Tahoma';ctx.fillText('سکه‌های جمع‌شده: '+fa(score)+' · شروع مجدد را بزن',W/2,H/2+27)}
+}
+function tick(){if(!ended&&!won){frame++;player.vx=(keys.right?3.7:0)-(keys.left?3.7:0);player.x=Math.max(0,player.x+player.vx);player.vy=Math.min(13,player.vy+.52);let oldY=player.y;player.y+=player.vy;player.on=false;
+for(const p of platforms){if(player.x+player.w>p.x&&player.x<p.x+p.w&&oldY+player.h<=p.y+5&&player.y+player.h>=p.y&&player.vy>=0){player.y=p.y-player.h;player.vy=0;player.on=true}}
+for(const q of coins){if(!q.got&&Math.hypot(player.x+player.w/2-q.x,player.y+player.h/2-q.y)<24){q.got=true;score++;ui.coins.textContent=fa(score)}}
+for(const h of hazards){if(player.x+player.w>h.x&&player.x<h.x+h.w&&player.y+player.h>h.y+5&&player.y<h.y+h.h){ended=true;ui.status.textContent='برخورد با مانع'}}
+if(player.y>H+30){ended=true;ui.status.textContent='از مسیر افتادی'}if(player.x>1510){won=true;ui.status.textContent='پیروزی!'}camera=Math.max(0,Math.min(800,player.x-250));}
+draw();requestAnimationFrame(tick)}reset();tick();})();
+</script></body></html>
+''' 
+    components.html(game_html, height=490, scrolling=False)
+
+
 def render_games_arcade() -> None:
     st.markdown('<div class="vd-eyebrow">VARDAST ARCADE</div><div class="vd-heading">بازی‌های ور دست</div>', unsafe_allow_html=True)
     st.caption("۱۸ بازی · سه ماجرای اختصاصی مرحله‌ای، رکورد شخصی و رقابت امتیازی")
@@ -6570,7 +6623,9 @@ def render_games_arcade() -> None:
     st.caption(GAME_DEFINITIONS[game])
     key = "vd_arcade_" + hashlib.sha1(game.encode()).hexdigest()[:10]
     state = st.session_state.setdefault(key, {})
-    if game in PREMIUM_ARCADE_LEVELS:
+    if game == "سکوبازی دوبعدی":
+        _render_2d_platformer()
+    elif game in PREMIUM_ARCADE_LEVELS:
         _render_premium_arcade_game(game, state)
     elif game in ("دانش عمومی", "جغرافیا", "چیستان", "درست یا نادرست", "واژه مترادف"):
         qs = GAME_QUESTIONS.get(game, GAME_QUESTIONS["دانش عمومی"])
@@ -7659,7 +7714,7 @@ def apply_vardast_appearance() -> None:
     compact = st.session_state.get("vd_compact_ui", True)
     light = st.session_state.get("vd_theme", "تیره") == "روشن"
     compact_css = """
-    .block-container{padding-top:.75rem!important;padding-bottom:9.5rem!important}
+    .block-container{padding-top:.75rem!important;padding-bottom:10.5rem!important}
     /* Floating premium bottom navigation dock */
     .st-key-vd_bottom_nav{position:fixed!important;z-index:9999!important;left:50%!important;
       transform:translateX(-50%)!important;bottom:max(10px,env(safe-area-inset-bottom))!important;
@@ -7727,13 +7782,13 @@ def apply_vardast_appearance() -> None:
 
     @media(max-width:640px){
       .vd-overview-strip{grid-template-columns:1fr 1fr}.vd-overview-credit{grid-column:1/-1}
-      .block-container{padding-bottom:11rem!important}
+      .block-container{padding-bottom:13rem!important}
       .st-key-vd_bottom_nav{width:calc(100vw - 14px)!important;bottom:max(6px,env(safe-area-inset-bottom))!important;
-        padding:7px 6px 6px!important;border-radius:19px!important}
+        padding:7px 6px 7px!important;border-radius:19px!important;max-height:118px!important}
       .st-key-vd_bottom_nav [data-testid="stHorizontalBlock"]{display:grid!important;
-        grid-template-columns:repeat(5,minmax(0,1fr))!important;gap:5px!important}
+        grid-template-columns:repeat(5,minmax(0,1fr))!important;grid-auto-rows:42px!important;gap:5px!important}
       .st-key-vd_bottom_nav [data-testid="column"]{width:auto!important;min-width:0!important;flex:unset!important}
-      .st-key-vd_bottom_nav button{min-height:44px!important;height:44px!important;font-size:1.12rem!important;
+      .st-key-vd_bottom_nav button{min-height:40px!important;height:40px!important;font-size:1.05rem!important;
         border-radius:12px 15px 11px 14px!important;padding:3px 1px!important}
     }
     """ if compact else ""
