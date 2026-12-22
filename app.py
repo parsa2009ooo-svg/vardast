@@ -1802,7 +1802,22 @@ def save_library_asset(title: str, kind: str, raw_bytes: bytes, mime_type: str,
     # This avoids Supabase Storage InvalidKey errors caused by Unicode/spaces in paths.
     object_path = f"{user_id}/{uuid.uuid4().hex}.{suffix}"
     storage = supabase.storage.from_(USER_LIBRARY_BUCKET)
-    storage.upload(object_path, raw_bytes, file_options={"content-type": mime_type, "upsert": "false"})
+    try:
+        storage.upload(object_path, raw_bytes, file_options={"content-type": mime_type, "upsert": "false"})
+    except Exception as upload_exc:
+        # Some existing Supabase buckets only allow a restricted MIME list.
+        # Keep the original MIME in metadata, but store HTML as text/plain so
+        # the user's generated source can still be archived and downloaded.
+        error_text = str(upload_exc).lower()
+        if mime_type.split(";", 1)[0].strip().lower() not in {"text/html", "application/javascript", "text/css"} or not any(token in error_text for token in ("invalid_mime_type", "415", "mime type", "unsupported mime")):
+            raise
+        try:
+            storage.upload(object_path, raw_bytes, file_options={"content-type": "text/plain; charset=utf-8", "upsert": "false"})
+        except Exception as fallback_exc:
+            try:
+                storage.upload(object_path, raw_bytes, file_options={"content-type": "application/octet-stream", "upsert": "false"})
+            except Exception:
+                raise RuntimeError(f"ذخیره فایل در گنجینه به‌دلیل محدودیت MIME ناموفق بود: {str(fallback_exc)[:180]}") from fallback_exc
     try:
         result = supabase.table("user_library_items").insert({
             "user_id": user_id,
@@ -2049,9 +2064,18 @@ def publish_community_game(title: str, description: str, genre: str, html_source
         raise ValueError("در کد بازی نشانه‌ای شبیه کلید محرمانه پیدا شد؛ پیش از انتشار آن را حذف کن.")
     object_path = f"{current_user_id()}/{uuid.uuid4().hex}.html"
     storage = supabase.storage.from_(VARDAST_GAMES_BUCKET)
-    storage.upload(object_path, html_source.encode("utf-8"), file_options={
-        "content-type": "text/html; charset=utf-8", "upsert": "false"
-    })
+    game_bytes = html_source.encode("utf-8")
+    try:
+        storage.upload(object_path, game_bytes, file_options={
+            "content-type": "text/html; charset=utf-8", "upsert": "false"
+        })
+    except Exception as upload_exc:
+        error_text = str(upload_exc).lower()
+        if not any(token in error_text for token in ("invalid_mime_type", "415", "mime type", "unsupported mime")):
+            raise
+        storage.upload(object_path, game_bytes, file_options={
+            "content-type": "text/plain; charset=utf-8", "upsert": "false"
+        })
     try:
         result = supabase.table("explore_games").insert({
             "owner_id": str(current_user_id()),
@@ -6448,115 +6472,234 @@ def render_web_studio() -> None:
         st.caption("پیش‌نمایش داخل قاب جداگانه مرورگر نمایش داده می‌شود. برای انتشار سایت باید فایل را روی یک میزبان وب قرار بدهی.")
 
 
+GAME_CODE_PRIMARY_MODEL = os.getenv("VARDAST_GAME_MODEL", "openai/gpt-oss-120b").strip()
+GAME_CODE_FALLBACK_MODEL = os.getenv("VARDAST_GAME_FALLBACK_MODEL", "qwen/qwen3.8-27b").strip()
+
+
+def _extract_html_document(raw: str) -> str:
+    """Extract a complete HTML document even if the model adds code fences."""
+    text = (raw or "").strip()
+    fenced = re.findall(r"```(?:html|htm)?\s*(.*?)```", text, flags=re.I | re.S)
+    candidates = fenced + [text]
+    for candidate in candidates:
+        lower = candidate.lower()
+        start = lower.find("<!doctype html")
+        if start < 0:
+            start = lower.find("<html")
+        if start >= 0:
+            end = lower.rfind("</html>")
+            if end >= start:
+                return candidate[start:end + 7].strip()
+            return candidate[start:].strip()
+    return text
+
+
+def _validate_generated_game(html_source: str, genre: str) -> list[str]:
+    """Lightweight quality gate; catches short mockups and incomplete 3D shells."""
+    h = (html_source or "").lower()
+    missing = []
+    if len(html_source) < 9000:
+        missing.append("کد بیش از حد کوتاه است و جزئیات کافی برای یک بازی سه‌بعدی کامل ندارد")
+    if "<html" not in h or "</html>" not in h:
+        missing.append("سند HTML کامل نیست")
+    if "three" not in h or "webglrenderer" not in h:
+        missing.append("صحنه واقعی Three.js و WebGLRenderer وجود ندارد")
+    if "requestanimationframe" not in h and "setanimationloop" not in h:
+        missing.append("حلقه انیمیشن پیوسته وجود ندارد")
+    if "canvas" not in h:
+        missing.append("Canvas بازی وجود ندارد")
+    if "addEventListener".lower() not in h:
+        missing.append("کنترل‌های تعاملی رویدادمحور وجود ندارند")
+    if "resize" not in h:
+        missing.append("مدیریت تغییر اندازه صفحه وجود ندارد")
+    if genre.startswith("سه‌بعدی") and ("wasd" not in h and all(k not in h for k in ("keyw", "keydown", "keya"))):
+        missing.append("کنترل صفحه‌کلید WASD مشخص نیست")
+    return missing
+
+
+def _generate_game_code(prompt: str, max_tokens: int = 14500) -> tuple[str, str]:
+    """Use a dedicated coding model on Groq, with configured-provider fallback."""
+    direct_groq = get_ai_client("groq") if GROQ_API_KEY else None
+    if direct_groq is not None:
+        client = direct_groq
+        models = [GAME_CODE_PRIMARY_MODEL, GAME_CODE_FALLBACK_MODEL, GROQ_MODEL]
+    else:
+        client = _primary_ai_client or _secondary_ai_client
+        models = [AI_MODEL]
+    if client is None:
+        raise RuntimeError("موتور تولید کد در دسترس نیست؛ کلید Groq یا سرویس اصلی هوش مصنوعی را در Render بررسی کن.")
+    # Remove duplicates while preserving priority.
+    models = list(dict.fromkeys(m for m in models if m))
+    last_error = None
+    for model in models:
+        try:
+            kwargs = {
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": (
+                        "You are a senior Three.js game engineer and strict code generator. "
+                        "Return one complete, self-contained index.html only. Never return a toy demo, "
+                        "static mockup, pseudocode, TODO, placeholder, or omitted sections. "
+                        "Implement all requested mechanics and verify internal consistency before answering."
+                    )},
+                    {"role": "user", "content": prompt[:90000]},
+                ],
+                "temperature": 1.0 if model.startswith("qwen/qwen3.8") else 0.35,
+                "max_tokens": max_tokens,
+            }
+            if model.startswith("qwen/qwen3.8"):
+                kwargs["reasoning_effort"] = "high"
+            response = client.chat.completions.create(**kwargs)
+            usage = getattr(response, "usage", None)
+            if usage is not None:
+                input_count = int(getattr(usage, "prompt_tokens", 0) or 0)
+                output_count = int(getattr(usage, "completion_tokens", 0) or 0)
+                try:
+                    record_token_usage(int(getattr(usage, "total_tokens", 0) or input_count + output_count), input_count, output_count)
+                except Exception:
+                    pass
+            content = (response.choices[0].message.content or "").strip()
+            if not content:
+                raise RuntimeError("مدل پاسخ خالی برگرداند.")
+            return content, model
+        except Exception as exc:
+            last_error = exc
+            continue
+    raise RuntimeError(f"مدل‌های تخصصی تولید بازی پاسخ ندادند: {str(last_error)[:260]}")
+
+
 def render_game_studio() -> None:
-    """Standalone beginner-friendly HTML game builder with preview and export."""
-    _studio_header("🎮", "استودیوی بازی‌سازی", "ایده بازی را تعریف کن، نسخه اولیه بساز، در همین صفحه امتحان کن و فایل بگیر.")
-    st.caption("بازی‌های این استودیو به‌صورت HTML و JavaScript محلی ساخته می‌شوند و برای اجرا به نصب کتابخانه نیاز ندارند.")
+    """Professional single-file HTML5/Three.js game studio with validation and export."""
+    _studio_header("🎮", "استودیوی حرفه‌ای بازی‌سازی", "ساخت بازی کامل HTML5 و Three.js؛ پیش‌نمایش بزرگ، کنترل کیفیت و انتشار در جهان بازی‌ها.")
+    st.markdown(
+        "<div class='vd-arcade-banner'><b>موتور تولید کد تخصصی</b><span>GPT‑OSS 120B روی Groq برای کدنویسی پیچیده؛ Qwen 3.8 27B به‌عنوان مدل پشتیبان؛ خروجی قبل از نمایش از کنترل کیفیت اولیه عبور می‌کند.</span></div>",
+        unsafe_allow_html=True,
+    )
+    st.caption("برای بازی‌های سه‌بعدی از Three.js استفاده می‌شود. برای بارگذاری کتابخانه و اجرای WebGL اتصال اینترنت لازم است؛ مدل‌ها و محیط‌ها به‌صورت هندسه‌های procedural ساخته می‌شوند.")
 
     c1, c2 = st.columns(2)
     with c1:
-        game_name = st.text_input("نام بازی", key="game_studio_name", placeholder="مثلاً ماجراجویی کوچک")
+        game_name = st.text_input("نام بازی", key="game_studio_name", placeholder="مثلاً Neon District: Last Run")
         genre = st.selectbox(
             "سبک بازی",
-            ["سه‌بعدی مسابقه ماشین سایبرپانک", "سه‌بعدی شوتر اول‌شخص ربات‌ها", "سه‌بعدی مبارزه سامورایی سایبری", "سه‌بعدی ماجراجویی جهان‌باز", "معمایی", "سکوبازی دوبعدی ساده", "حدس عدد", "آموزشی و پرسش‌وپاسخ", "واکنشی و امتیازی", "کارت و حافظه", "سفارشی"],
+            ["سه‌بعدی مسابقه ماشین سایبرپانک", "سه‌بعدی دفاع اول‌شخص ربات‌ها", "سه‌بعدی مبارزه سامورایی سایبری", "سه‌بعدی ماجراجویی جهان‌باز", "معمایی", "سکوبازی دوبعدی", "آموزشی و پرسش‌وپاسخ", "واکنشی و امتیازی", "کارت و حافظه", "سفارشی"],
             key="game_studio_genre",
         )
     with c2:
-        difficulty = st.selectbox("سطح پیچیدگی", ["ساده و مناسب شروع", "متوسط", "پیشرفته در حد HTML5"], key="game_studio_difficulty")
-        visual_style = st.selectbox(
-            "ظاهر بازی",
-            ["رنگارنگ", "پیکسلی", "مینیمال", "فضایی", "فانتزی", "تیره و نئونی"],
-            key="game_studio_visual",
-        )
+        difficulty = st.selectbox("سطح پیچیدگی", ["پیشرفته و سینمایی", "متوسط", "ساده و مناسب شروع"], key="game_studio_difficulty")
+        visual_style = st.selectbox("جهان بصری", ["سایبرپانک واقع‌گرایانه", "سینمایی و واقع‌گرایانه", "فانتزی تاریک", "علمی‌تخیلی نئونی", "هنری و مینیمال"], key="game_studio_visual")
+
     mechanics = st.text_area(
-        "قوانین و امکانات بازی",
-        height=130,
+        "قوانین و امکانات اختصاصی بازی (اختیاری برای سه قالب آماده)",
+        height=115,
         key="game_studio_mechanics",
-        placeholder="بازیکن چه کاری انجام دهد؟ هدف و روش امتیازگیری چیست؟ کنترل‌ها چگونه باشند؟",
+        placeholder="مثلاً مرحله‌ها، مأموریت‌ها، دشمنان، قابلیت‌های ویژه، سیستم پیشرفت و پایان بازی...",
     )
-    if st.button("🕹️ ساخت بازی", type="primary", key="game_studio_generate", use_container_width=True):
-        if not mechanics.strip():
-            st.warning("قوانین و هدف بازی را توضیح بده.")
+
+    if st.button("✨ ساخت بازی سه‌بعدی حرفه‌ای", type="primary", key="game_studio_generate", use_container_width=True):
+        is_3d_game = genre.startswith("سه‌بعدی")
+        if not mechanics.strip() and genre == "سفارشی":
+            st.warning("برای سبک سفارشی، قوانین و هدف بازی را توضیح بده.")
         else:
-            is_3d_game = genre.startswith("سه‌بعدی")
             if genre == "سه‌بعدی مسابقه ماشین سایبرپانک":
-                special_spec = """بازی مسابقه ماشین در شهر سایبرپانک شبانه باشد: جاده تاریک با خطوط نئونی، مه، سطح خیس با بازتاب تقریبی، باران سه‌بعدی، ماشین ساخته‌شده از هندسه‌های ترکیبی با چراغ عقب قرمز. کنترل WASD و کنترل لمسی، دوربین تعقیبی پویا با لرزش ملایم سرعت بالا، حلقه‌های انرژی قابل جمع‌آوری، موانع، امتیاز و تایمر سرعت. صدای موتور و بوق با Web Audio API."""
-            elif genre == "سه‌بعدی شوتر اول‌شخص ربات‌ها":
-                special_spec = """FPS علمی‌تخیلی غیرگرافیکی: دفاع از پایگاه سایبری در برابر ربات‌های مهاجم. اسلحه اول‌شخص پایین صفحه، نور آبی/صورتی، افکت شلیک و ذرات محوشدن ربات‌ها، اسکن‌لاین و Vignette. حرکت WASD، نشانه‌گیری موس و کنترل لمسی جایگزین، شلیک کلیک چپ/دکمه، ۱۰ ربات در هر موج، هر ربات ۳ واحد انرژی، امتیاز، موج‌های بی‌پایان و افزایش تدریجی سرعت دشمنان. صدای تولیدشده با Web Audio API. بدون خون یا جزئیات خشن."""
+                special_spec = """یک مسابقه رانندگی آرکید سه‌بعدی در شهر سایبرپانک شبانه بساز: مسیر چندبخشی و قابل ادامه، جاده خیس با بازتاب تقریبی، خطوط نئونی فسفری، ساختمان‌های بلند با تابلوهای نورانی، مه حجمیِ سبک، باران سه‌بعدی، نورهای رنگی، Bloom با EffectComposer و UnrealBloomPass در صورت پشتیبانی. ماشین بازیکن با هندسه‌های ترکیبی باکس/کپسول، چراغ‌های عقب قرمز emissive، چرخ‌های متحرک و بدنه دارای متریال فلزی باشد. WASD و کنترل لمسی، دوربین Chase پویا با لرزش کنترل‌شده در سرعت بالا و امکان تعویض نمای تعقیبی/کاپوت، حلقه‌های انرژی، موانع قابل برخورد، امتیاز، سرعت‌سنج، تایمر، شروع/توقف/شروع مجدد، صدای موتور و بوق با Web Audio API. مسیر باید حس سرعت و عمق داشته باشد و بازی فقط ماشین روی صفحه خالی نباشد."""
+            elif genre == "سه‌بعدی دفاع اول‌شخص ربات‌ها":
+                special_spec = """یک بازی آرنای اول‌شخص علمی‌تخیلی و غیرواقع‌گرا برای دفاع از پایگاه سایبری بساز. بازیکن با اسکنر نوریِ غیرتهاجمی ربات‌ها را شناسایی و علامت‌گذاری می‌کند تا از محدوده پایگاه دور شوند؛ هیچ سلاح یا ابزار آسیب‌رسانی نمایش داده نشود. محیط پایگاه چندلایه با سکوها، برجک‌های تزئینی، دیوارهای نئونی، نورهای نقطه‌ای آبی/صورتی، مه، اسکن‌لاین و Vignette سینمایی داشته باشد. اسکنر دستی در پایین صفحه به‌صورت مدل هندسی انتزاعی نمایش داده شود؛ هنگام اسکن حلقه نور، موج اسکن و ذرات دیجیتالیِ محو شدن ربات‌ها دیده شوند. حرکت WASD، نشانه‌گیری موس با Pointer Lock و کنترل لمسی جایگزین، کلیک چپ/دکمه لمسی برای اسکن و علامت‌گذاری نوری، ۱۰ ربات در هر موج، هر ربات ۳ واحد انرژی، نوار انرژی بازیکن، امتیاز، موج‌های بی‌پایان و افزایش تدریجی سرعت دشمنان. ربات‌ها مسیر‌یابی ساده و حرکت متنوع داشته باشند. صدای الکترونیکی با Web Audio API. بدون خون، خشونت گرافیکی یا اجزای شبیه سلاح واقعی."""
             elif genre == "سه‌بعدی مبارزه سامورایی سایبری":
-                special_spec = """Boss Duel شمشیرزنی سامورایی سایبری روی پشت‌بام برج در باران شبانه. نورپردازی کنتراست بالا، باران سه‌بعدی، شمشیرهای انرژی درخشان، جرقه‌های انتزاعی هنگام برخورد، سایه‌ها و دوربین سینمایی با آهسته‌سازی کوتاه هنگام ضربه. WASD، جاخالی Space، ضربه کلیک چپ/دکمه لمسی، هوش مصنوعی حریف با تعقیب و حمله، نوار انرژی هر دو و پیروزی با صفرشدن انرژی حریف. بدون خون و نمایش آسیب گرافیکی."""
+                special_spec = """یک Boss Duel سه‌بعدی شمشیرزنی فانتزیِ سایبرسامورایی روی پشت‌بام برج در باران شبانه بساز؛ مبارزه کاملاً خیالی و غیرگرافیکی باشد. محیط شهری عمیق با برج‌های دوردست، نورپردازی کنتراست بالا، باران سه‌بعدی، شمشیرهای انرژی انتزاعی و درخشان، جرقه‌های ذره‌ای هنگام برخورد، سایه‌های پویا و Bloom سینمایی داشته باشد. بازیکن با WASD حرکت کند، Space جاخالی بدهد و با کلیک/دکمه لمسی ضربه نمایشی بزند. حریف AI با حالت‌های تعقیب، فاصله‌گیری، آماده‌سازی و حمله زمان‌بندی‌شده رفتار کند. نوار انرژی هر دو، افکت لرزش دوربین هنگام برخورد، آهسته‌سازی کوتاه دوربین در ضربه مهم، پیروزی با صفر شدن انرژی حریف، شروع مجدد و کنترل لمسی کامل."""
             else:
-                special_spec = """یک ماجراجویی سه‌بعدی قابل کاوش با محیط متمایز، مأموریت کوتاه، آیتم‌های قابل جمع‌آوری و پایان مشخص بساز."""
-            technical_spec = ("""- از Three.js از طریق CDN رسمی استفاده کن؛ اگر CDN بارگذاری نشد، پیام خطای خوانا نشان بده.
-- کل HTML/CSS/JavaScript در همین فایل index.html باشد؛ مدل یا فایل دارایی جداگانه لازم نباشد.
-- صحنه واقعی WebGL سه‌بعدی، نورها، مه/ذرات، هندسه‌های ساخته‌شده در کد و حلقه انیمیشن requestAnimationFrame داشته باشد.
-- در بازی‌های مناسب، امکان تغییر زاویه دوربین (اول‌شخص/سوم‌شخص یا تعقیبی/کاپوت) با دکمه HUD فراهم باشد.
-- قاب بازی دست‌کم ۹۰vh و تمام‌عرض باشد؛ رزولوشن و pixel ratio را برای موبایل بهینه کن.
-- کنترل صفحه‌کلید و دکمه‌های لمسی بزرگ، HUD خوانا، منوی شروع/توقف/شروع مجدد و تنظیم صدا داشته باشد.
-- مدیریت resize، جلوگیری از اسکرول ناخواسته و کنترل نرخ فریم/مصرف منابع موبایل را پیاده کن.
-- هیچ سرور، API key، ورود یا سرویس پولی لازم نباشد.""" if is_3d_game else """- تمام HTML، CSS و JavaScript در یک فایل باشد.
-- بازی در مرورگر موبایل و دسکتاپ کار کند و کنترل لمسی مناسب داشته باشد.
-- صفحه شروع، راهنمای کوتاه، امتیاز یا وضعیت بازی و دکمه شروع مجدد داشته باشد.
-- بازی واقعاً قابل تعامل باشد؛ صرفاً تصویر یا توضیح نباشد.
-- هیچ فایل خارجی، کتابخانه خارجی، شبکه، حساب کاربری یا API key لازم نباشد.""")
-            prompt = f"""یک بازی کامل و واقعاً قابل بازی در قالب یک فایل HTML5 خودبسنده بساز.
-نام: {game_name or 'بازی ور دست'}
-سبک: {genre}
-پیچیدگی: {difficulty}
-ظاهر: {visual_style}
-شرح اختصاصی بازی:
-{special_spec}
-قوانین و امکانات اضافه از طرف سازنده:
-{mechanics}
-الزامات فنی و کیفیت:
+                special_spec = "یک بازی سه‌بعدی کامل با محیط قابل کاوش، چند ناحیه متمایز، هدف و مأموریت روشن، آیتم‌های قابل جمع‌آوری، پیشرفت مرحله‌ای، تعامل با اشیاء، پایان مشخص، کنترل لمسی و دسکتاپ بساز."
+
+            technical_spec = ("""- خروجی فقط یک سند کامل index.html باشد و CSS و JavaScript درون همان فایل قرار بگیرند.
+- برای صحنه سه‌بعدی از Three.js نسخه پایدار از CDN رسمی jsDelivr یا unpkg با import map استفاده کن؛ از APIهای سازگار با همان نسخه بهره ببر.
+- از WebGLRenderer واقعی، Scene، PerspectiveCamera، نورهای Ambient/Directional/Point، سایه‌ها، مه، متریال‌های استاندارد و حلقه renderer.setAnimationLoop یا requestAnimationFrame استفاده کن.
+- برای Bloom از EffectComposer، RenderPass و UnrealBloomPass استفاده کن؛ اگر postprocessing بارگذاری نشد، بازی باید بدون Bloom هم اجرا شود.
+- هیچ مدل/تصویر/صدا یا فایل محلی خارجی لازم نباشد؛ محیط، ماشین/ربات/شخصیت و افکت‌ها با هندسه‌های procedural ساخته شوند.
+- HUD حرفه‌ای، صفحه شروع، توقف، شروع مجدد، راهنمای کنترل، امتیاز/سلامتی/زمان، تنظیم صدا و پیام پایان داشته باشد.
+- کنترل دسکتاپ و موبایل کامل؛ دکمه‌های لمسی بزرگ، drag-to-look در موبایل، جلوگیری از scroll/touch default هنگام بازی.
+- برای race امکان تعویض chase/hood camera و برای بازی‌های مناسب امکان تغییر زاویه دوربین اضافه کن.
+- resize، محدودسازی pixelRatio، پاک‌سازی منابع، مدیریت خطای WebGL/CDN و fallback خوانا را پیاده کن.
+- صحنه باید در قاب تمام‌عرض با ارتفاع حداقل 92vh اجرا شود و روی موبایل هم قابل استفاده باشد.
+- کد باید واقعی، کامل، بدون TODO، placeholder، تابع خالی، متن «در نسخه بعد» یا بخش حذف‌شده باشد.
+- فقط کد HTML را در یک بلوک ```html برگردان؛ هیچ توضیحی بیرون کد ننویس.""" if is_3d_game else """- تمام HTML/CSS/JavaScript در یک فایل کامل باشد.
+- بازی واقعاً تعاملی و دارای منوی شروع، هدف، امتیاز، کنترل موبایل و دسکتاپ، پایان و شروع مجدد باشد.
+- از placeholder، تابع خالی و کد نمایشی غیرقابل‌بازی استفاده نکن.
+- فقط HTML کامل را در یک بلوک ```html برگردان.""")
+
+            prompt = f"""You are building a polished commercial-quality browser game for Vardast. Treat this as a real deliverable, not a tutorial snippet.
+GAME TITLE: {game_name or 'Vardast Neon Worlds'}
+GENRE: {genre}
+QUALITY: {difficulty}
+ART DIRECTION: {visual_style}
+CORE DESIGN: {special_spec}
+CREATOR REQUIREMENTS: {mechanics.strip() or 'Use the complete default design above; invent coherent missions, progression and polish.'}
+TECHNICAL ACCEPTANCE CRITERIA:
 {technical_spec}
-- کد خوانا، کامل و بدون تابع ناقص یا placeholder باشد.
-- از محتوای مناسب همه سنین استفاده کن.
-- فقط کد HTML کامل را در یک بلوک ```html برگردان؛ هیچ توضیحی بیرون کد ننویس.
+
+QUALITY BAR:
+1) Deliver substantial gameplay with a coherent start-to-finish loop, not a simple cube demo or generic endless runner unless that is the requested genre.
+2) Create a visually rich environment with foreground, midground and background depth, authored lighting, particles, materials, animated props and readable UI hierarchy.
+3) Keep all gameplay systems connected: controls, collisions, scoring, health/time, win/lose state, restart and audio.
+4) Write defensive JavaScript: null checks for DOM, resize handling, input cleanup, delta-time movement, capped frame delta, and clear CDN/WebGL failure UI.
+5) Use semantic names and organized sections in code. Do not truncate the answer. Do not omit code for brevity.
+6) Never output a static mockup, pseudo-code, explanation, multiple files, or a basic toy example.
+
+Return exactly one complete HTML document in one ```html code fence. The first non-whitespace characters inside the fence must be <!doctype html or <html, and the final tag must be </html>.
 """
             try:
-                with st.spinner("در حال ساخت نمونه بازی..."):
-                    raw = advanced_ai(prompt, 0.45, 9000)
-                game_html = _extract_code_block(raw, "html")
-
-                if "<html" not in game_html.lower() and "<!doctype" not in game_html.lower():
-                    raise ValueError("خروجی HTML کامل نبود؛ دوباره با شرح دقیق‌تر امتحان کن.")
-                st.session_state.game_studio_html = game_html
+                with st.spinner("در حال طراحی جهان بازی، تولید کد کامل و کنترل کیفیت..."):
+                    raw, model_used = _generate_game_code(prompt, 14500 if is_3d_game else 9000)
+                    game_html = _extract_html_document(raw)
+                    problems = _validate_generated_game(game_html, genre) if is_3d_game else ([] if "</html>" in game_html.lower() else ["سند HTML کامل نیست"])
+                    if problems:
+                        repair_prompt = f"""The previous HTML game source failed these acceptance checks:
+{chr(10).join('- ' + x for x in problems)}
+Repair and complete the entire game. Do not explain. Return a full replacement index.html, not a patch. Preserve the requested genre and all gameplay systems. Make the Three.js scene and game loop genuinely functional, add missing controls and responsive layout, and ensure the final document closes with </html>.
+PREVIOUS SOURCE:
+{game_html[:65000]}
+Return only one complete ```html code block."""
+                        raw2, repair_model = _generate_game_code(repair_prompt, 14500 if is_3d_game else 9000)
+                        repaired = _extract_html_document(raw2)
+                        problems2 = _validate_generated_game(repaired, genre) if is_3d_game else ([] if "</html>" in repaired.lower() else ["سند HTML کامل نیست"])
+                        if not problems2:
+                            game_html, model_used = repaired, repair_model
+                        else:
+                            raise ValueError("خروجی پس از بازبینی هم کامل نبود: " + "؛ ".join(problems2[:4]))
+                    st.session_state.game_studio_html = game_html
+                    st.session_state.game_studio_model_used = model_used
+                    st.session_state.game_studio_validation_ok = True
             except Exception as exc:
-                show_error("ساخت بازی ناموفق بود", exc)
+                show_error("ساخت بازی حرفه‌ای ناموفق بود", exc)
+
     game_html = st.session_state.get("game_studio_html", "")
     if game_html:
-        auto_save_generated_asset("game_studio", "بازی ساخته‌شده", game_html, "text/html", "website", "پروژه‌ها")
-        st.markdown("### پیش‌نمایش و اجرای بازی")
+        auto_save_generated_asset("game_studio", "بازی HTML ساخته‌شده", game_html, "text/html", "website", "پروژه‌ها")
+        st.success(f"کنترل کیفیت اولیه موفق بود · مدل تولیدکننده: {st.session_state.get('game_studio_model_used', 'مدل تنظیم‌شده')}")
+        st.markdown("### اجرای تمام‌صفحه بازی")
         try:
-            components.html(game_html, height=820, scrolling=False)
+            components.html(game_html, height=960, scrolling=False)
         except Exception as exc:
             st.warning(f"پیش‌نمایش در این محیط نمایش داده نشد: {str(exc)[:180]}")
-        with st.expander("مشاهده و ویرایش کد بازی"):
-            edited_game = st.text_area("کد HTML بازی", value=game_html, height=350, key="game_studio_html_editor")
-            st.download_button(
-                "⬇️ دریافت فایل بازی",
-                edited_game,
-                file_name="vardast_game.html",
-                mime="text/html",
-                key="game_studio_html_download",
-                use_container_width=True,
-            )
+        with st.expander("مشاهده و ویرایش کد کامل index.html"):
+            edited_game = st.text_area("کد HTML بازی", value=game_html, height=440, key="game_studio_html_editor")
+            st.download_button("⬇️ دریافت index.html", edited_game, file_name="index.html", mime="text/html", key="game_studio_html_download", use_container_width=True)
         st.markdown("#### انتشار در جهان بازی‌های ور دست")
         publish_title = st.text_input("نام نمایشی بازی", value=st.session_state.get("game_studio_name") or "بازی تازه من", max_chars=120, key="vd_game_publish_title")
         publish_desc = st.text_area("توضیحات و راهنمای بازی برای دیگران", key="vd_game_publish_description", height=90, max_chars=1200, placeholder="هدف بازی، کنترل‌ها و ویژگی‌های خاص را توضیح بده...")
         publish_genre = st.selectbox("دسته بازی", ["سه‌بعدی", "مسابقه‌ای", "اکشن علمی‌تخیلی", "ماجراجویی", "معمایی", "آموزشی", "سایر"], key="vd_game_publish_genre")
         if st.button("🚀 انتشار عمومی بازی با نام مستعار", type="primary", key="vd_game_publish_button", use_container_width=True):
             try:
-                publish_community_game(publish_title, publish_desc, publish_genre, st.session_state.get("game_studio_html_editor", st.session_state.get("game_studio_html", "")))
+                publish_source = st.session_state.get("game_studio_html_editor", st.session_state.get("game_studio_html", ""))
+                publish_problems = _validate_generated_game(publish_source, genre) if genre.startswith("سه‌بعدی") else []
+                if publish_problems:
+                    raise ValueError("کد ویرایش‌شده از کنترل کیفیت عبور نکرد: " + "؛ ".join(publish_problems[:3]))
+                publish_community_game(publish_title, publish_desc, publish_genre, publish_source)
                 st.success("بازی منتشر شد و با نام مستعارت در جهان بازی‌های ور دست قرار گرفت.")
                 st.session_state.vd_tab = "جهان بازی‌ها"
                 st.rerun()
             except Exception as exc:
                 show_error("انتشار بازی ناموفق بود", exc)
-        st.caption("برای انتشار عمومی، مهاجرت پایگاه داده و Bucket عمومی بازی‌ها باید یک‌بار در Supabase راه‌اندازی شوند.")
-
-
+        st.caption("فایل بازی با نام مستعار منتشر می‌شود. برای اجرای Three.js در بازی منتشرشده، مرورگر بازیکن باید به CDN کتابخانه دسترسی داشته باشد.")
 
 
 
