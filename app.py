@@ -76,7 +76,7 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 APP_NAME = "ور دست"
-APP_VERSION = "Vardast 7.4 | Yavar + World + AI Recovery + PPT Fonts"
+APP_VERSION = "Vardast 7.5 | Premium Arcade + Icon Dock + AI Suite"
 CREATOR = "سید محمد پارسا حسینی"
 MAX_PDF_BYTES = 30 * 1024 * 1024
 MAX_TEXT_BYTES = 20 * 1024 * 1024
@@ -281,7 +281,27 @@ hr {border-color:rgba(165,188,225,.14)!important}
 .stTabs [aria-selected="true"]{color:#f1cc83!important;border-bottom-color:#d9ad62!important}
 .stProgress > div > div > div > div{background:linear-gradient(90deg,#9d7132,#e8c47e)!important}
 @media(max-width:600px){.block-container{padding-bottom:10.5rem!important}.vd-heading{line-height:1.45!important}}
+/* Icon-only dock: labels are available through each button's native help tooltip. */
+.st-key-vd_bottom_nav button{font-size:1.22rem!important;line-height:1!important;min-width:0!important}
+.st-key-vd_bottom_nav button p{font-size:0!important;line-height:0!important;margin:0!important}
+.st-key-vd_bottom_nav button:hover{transform:translateY(-3px) scale(1.04)!important}
+/* Animated, restrained chat surfaces */
+div[data-testid="stChatMessage"]{animation:vdMessageEnter .42s cubic-bezier(.2,.8,.2,1) both;border-radius:21px 15px 22px 14px!important;transition:transform .2s ease,box-shadow .2s ease!important}
+div[data-testid="stChatMessage"]:hover{transform:translateY(-2px);box-shadow:0 12px 30px rgba(0,0,0,.2)!important}
+@keyframes vdMessageEnter{from{opacity:0;transform:translateY(10px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}
+.vd-game-world{position:relative;overflow:hidden;isolation:isolate;min-height:245px;margin:10px 0 18px;padding:20px 20px 17px;border:1px solid color-mix(in srgb,var(--game-accent) 48%,transparent);border-radius:26px 15px 28px 16px;background:radial-gradient(ellipse at 50% 115%,color-mix(in srgb,var(--game-accent) 25%,transparent),transparent 52%),radial-gradient(circle at 80% 15%,#37527b55,transparent 35%),linear-gradient(145deg,#101b31,#080e1c 72%);box-shadow:0 18px 40px #0005,inset 0 1px #ffffff14;color:#eef5ff}
+.vd-game-stars{position:absolute;inset:0;z-index:-1;opacity:.6;background-image:radial-gradient(#fff 1px,transparent 1px),radial-gradient(var(--game-accent) 1px,transparent 1px);background-size:39px 39px,71px 71px;background-position:0 0,19px 24px;animation:vdStarDrift 28s linear infinite}
+@keyframes vdStarDrift{from{transform:translateY(0)}to{transform:translateY(-70px)}}
+.vd-game-top{display:flex;justify-content:space-between;gap:8px;font-size:.65rem;letter-spacing:.12em;color:var(--game-accent);font-weight:800}
+.vd-game-emblem{display:grid;place-items:center;width:72px;height:72px;margin:15px auto 8px;border:1px solid color-mix(in srgb,var(--game-accent) 65%,white 10%);border-radius:25px 15px 24px 16px;background:linear-gradient(145deg,color-mix(in srgb,var(--game-accent) 26%,#17243a),#111b2e);box-shadow:0 0 34px color-mix(in srgb,var(--game-accent) 32%,transparent),inset 0 1px #fff3;font-size:2.2rem;color:var(--game-accent);animation:vdGameFloat 3.2s ease-in-out infinite}
+@keyframes vdGameFloat{0%,100%{transform:translateY(0) rotate(-4deg)}50%{transform:translateY(-7px) rotate(4deg)}}
+.vd-game-chapter{text-align:center;color:var(--game-accent);font-weight:800;font-size:.76rem;letter-spacing:.06em}.vd-game-title{text-align:center;font-size:1.12rem;font-weight:800;color:#f2f6ff;margin:4px 0 14px}
+.vd-game-progress{height:6px;border-radius:99px;background:#ffffff17;overflow:hidden}.vd-game-progress i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--game-accent),#fff);box-shadow:0 0 12px var(--game-accent)}
+.vd-game-stats{display:flex;justify-content:space-between;gap:6px;margin-top:13px;color:#b9c9df;font-size:.72rem}.vd-game-stats b{color:#fff;font-size:.88rem;margin-inline-start:3px}
+.vd-game-victory{text-align:center;padding:30px 18px;margin:10px 0;border:1px solid #d9ad6277;border-radius:26px;background:radial-gradient(circle at 50% 0,#d9ad6230,transparent 55%),linear-gradient(145deg,#182b49,#0b1425);color:#eef5ff;box-shadow:0 18px 40px #0005}
+.vd-game-victory-icon{font-size:3rem;color:#f0ca7e;animation:vdGameFloat 2.5s ease-in-out infinite}.vd-game-kicker{font-size:.66rem;letter-spacing:.18em;color:#e4bd70;font-weight:800}.vd-game-victory h2{font-size:1.3rem;color:#fff}.vd-game-victory strong{display:inline-block;margin-top:10px;padding:8px 18px;border:1px solid #d9ad6277;border-radius:999px;color:#f4d18d}
 
+.vd-service-card{min-height:205px;margin:6px 0 12px;padding:17px;border:1px solid rgba(217,173,98,.22);border-radius:22px 14px 23px 15px;background:linear-gradient(145deg,rgba(29,47,76,.94),rgba(14,24,42,.96));box-shadow:0 12px 28px #0003,inset 0 1px #fff1}.vd-service-symbol{display:grid;place-items:center;width:42px;height:42px;border-radius:14px 9px 15px 10px;background:linear-gradient(145deg,#d9ad62,#80602d);color:#15233a;font-size:1.3rem;font-weight:900}.vd-service-title{margin-top:10px;color:#f4f6fb;font-weight:800;font-size:.96rem}.vd-service-desc{min-height:54px;margin-top:5px;color:#b9c8dc;font-size:.78rem;line-height:1.7}.vd-service-status{font-size:.72rem;font-weight:800;margin-top:9px}.vd-service-detail{font-size:.68rem;color:#aebbd0;margin-top:5px;line-height:1.5}
 small,.small-muted {color:var(--vd-muted)}
 @media(max-width:900px) {
  .block-container{padding-left:1rem;padding-right:1rem}
@@ -6369,6 +6389,9 @@ GAME_DEFINITIONS = {
     "واژه مترادف": "هم‌معنی واژه‌ها را پیدا کن",
     "محاسبه ذهنی": "جمع و تفریق سریع انجام بده",
     "حافظه عددی": "دنباله اعداد را به خاطر بسپار",
+    "سفر به سیاره‌های ناشناخته": "ماجراجویی فضایی ۱۲ مرحله‌ای با انتخاب مسیر و حل چالش‌ها",
+    "نگهبان کهکشان": "دفاع تاکتیکی ۱۲ مرحله‌ای با ارتقای سپر و تصمیم‌های هوشمند",
+    "معبد رمزها": "ماجرای معمایی ۱۵ مرحله‌ای در تالارهای باستانی",
 }
 GAME_QUESTIONS = {
     "دانش عمومی": [
@@ -6439,9 +6462,98 @@ def _record_game_score(game_name: str, score: int, details: str = "") -> None:
         })
         st.warning("ثبت آنلاین امتیاز در دسترس نیست؛ رکورد در همین نشست نگه داشته شد. برای رتبه‌بندی دائمی، جدول موجود Supabase باید در دسترس باشد.")
 
+PREMIUM_ARCADE_LEVELS = {
+    "سفر به سیاره‌های ناشناخته": [
+        ("برای عبور از میدان شهاب‌ها کدام مسیر امن‌تر است؟", ["مسیر مستقیم و پرسرعت", "مسیر دارای پناهگاه‌های سنگی", "حرکت بدون بررسی"], 1, "ناوبری"),
+        ("اکسیژن سفینه رو به کاهش است؛ اولویت چیست؟", ["خاموش‌کردن سامانه‌های غیرضروری", "افزایش سرعت", "روشن‌کردن همه چراغ‌ها"], 0, "بقا"),
+        ("برای فرود روی سطح ناشناخته چه داده‌ای مهم‌تر است؟", ["رنگ آسمان", "فشار و شیب سطح", "نام سیاره"], 1, "فرود"),
+        ("نشانگر قطب‌نما از کار افتاده؛ از چه چیزی کمک می‌گیری؟", ["نقشه ستاره‌ای", "حدس تصادفی", "خاموش‌کردن رادار"], 0, "جهت‌یابی"),
+        ("انرژی محدود است؛ کدام سامانه را حفظ می‌کنی؟", ["سامانه حیاتی و ارتباطی", "نورپردازی تزئینی", "پخش موسیقی"], 0, "مدیریت انرژی"),
+        ("سیگنال ضعیفی از دره می‌رسد؛ بهترین اقدام چیست؟", ["ثبت مختصات و بررسی از دور", "فرود فوری", "نادیده‌گرفتن همه داده‌ها"], 0, "اکتشاف"),
+        ("برای عبور از طوفان گردوغبار چه می‌کنی؟", ["افزایش ارتفاع و فعال‌کردن فیلترها", "بازکردن دریچه‌ها", "خاموش‌کردن حسگرها"], 0, "طوفان"),
+        ("باتری پشتیبان فقط برای یک سامانه کافی است؛ کدام؟", ["ارتباط اضطراری", "نمایشگر تزئینی", "چراغ‌های بیرونی"], 0, "تصمیم دشوار"),
+        ("دو مسیر داری؛ یکی کوتاه اما ناشناخته و دیگری طولانی با داده کامل. انتخاب؟", ["مسیر داده‌دار", "مسیر ناشناخته بدون بررسی", "حرکت شانسی"], 0, "مسیر نهایی"),
+        ("برای نمونه‌برداری علمی چه چیزی ضروری است؟", ["ثبت محل و شرایط نمونه", "مخلوط‌کردن نمونه‌ها", "حذف برچسب‌ها"], 0, "آزمایشگاه"),
+        ("سامانه هشدار، نشت را گزارش می‌کند؛ اول چه می‌کنی؟", ["ایزوله‌کردن بخش و بررسی", "نادیده‌گرفتن هشدار", "افزایش فشار"], 0, "هشدار"),
+        ("آخرین مرحله: برای بازگشت امن چه چیزی را بررسی می‌کنی؟", ["سوخت، مسیر و سلامت سامانه‌ها", "فقط سرعت", "فقط ظاهر سفینه"], 0, "بازگشت قهرمانانه"),
+    ],
+    "نگهبان کهکشان": [
+        ("سپر جلویی ضعیف شده؛ کدام ارتقا بهتر است؟", ["تقویت سپر", "افزایش نور کابین", "رنگ‌آمیزی بدنه"], 0, "ارتقای سپر"),
+        ("سه پهپاد از دو سمت نزدیک می‌شوند؛ چه می‌کنی؟", ["تقسیم توجه و دفاع از نزدیک‌ترین تهدید", "حرکت تصادفی", "خاموش‌کردن رادار"], 0, "موج اول"),
+        ("انرژی سلاح کم است؛ بهترین راهبرد؟", ["شلیک دقیق و کوتاه", "شلیک پیوسته", "مصرف همه انرژی"], 0, "مدیریت انرژی"),
+        ("هشدار از پشت دریافت می‌کنی؛ اولویت؟", ["چرخش دفاعی و بررسی رادار", "نادیده‌گرفتن", "خاموشی کامل"], 0, "حمله غافلگیرانه"),
+        ("برای مقابله با سپر دشمن چه چیزی لازم است؟", ["تحلیل الگوی دفاعی", "شلیک بی‌هدف", "عقب‌نشینی بدون بررسی"], 0, "دشمن زرهی"),
+        ("بدنه آسیب دیده و انرژی محدود است؛ کدام را انتخاب می‌کنی؟", ["تعمیر بخش حیاتی", "ارتقای تزئینی", "افزایش سرعت بی‌دلیل"], 0, "تعمیرگاه"),
+        ("موج دوم سریع‌تر است؛ چه تغییری می‌دهی؟", ["اولویت‌بندی تهدیدهای نزدیک", "تمرکز روی هدف دور", "توقف کامل"], 0, "موج دوم"),
+        ("رادار دو هدف را نشان می‌دهد؛ یکی فریب‌دهنده است. چه می‌کنی؟", ["تأیید با حسگر دوم", "حمله فوری به هر دو", "خاموش‌کردن حسگرها"], 0, "هدف فریبنده"),
+        ("سپر به ۲۰٪ رسیده؛ کدام تصمیم منطقی‌تر است؟", ["فعال‌کردن حالت دفاعی و فاصله‌گیری", "ورود به مرکز درگیری", "مصرف انرژی در حمله نمایشی"], 0, "بحران سپر"),
+        ("برای موج نهایی کدام ترکیب بهتر است؟", ["دفاع پایدار و حمله دقیق", "فقط سرعت", "فقط شلیک بی‌وقفه"], 0, "آماده‌سازی نهایی"),
+        ("فرماندهی ارتباط را از دست داده؛ چه می‌کنی؟", ["اجرای پروتکل امن و ارسال سیگنال", "تصمیم‌های تصادفی", "خاموش‌کردن همه سامانه‌ها"], 0, "قطع ارتباط"),
+        ("آخرین نبرد: نقطه ضعف دشمن را چگونه پیدا می‌کنی؟", ["مشاهده الگو و تحلیل داده", "تکرار یک حرکت", "نادیده‌گرفتن نشانه‌ها"], 0, "نبرد نهایی"),
+    ],
+    "معبد رمزها": [
+        ("الگو را کامل کن: ۲، ۴، ۸، ۱۶، ؟", ["۲۴", "۳۲", "۳۰"], 1, "تالار دوبرابر"),
+        ("کدام واژه با بقیه هم‌خانواده نیست؟", ["سیب", "گلابی", "هویج"], 2, "باغ سنگی"),
+        ("اگر همه گل‌ها گیاه‌اند و رز یک گل است، کدام درست است؟", ["رز گیاه است", "هر گیاه رز است", "هیچ رزی گیاه نیست"], 0, "منطق"),
+        ("الگو: ۱، ۱، ۲، ۳، ۵، ؟", ["۷", "۸", "۹"], 1, "راهروی فیبوناچی"),
+        ("کدام شکل چهار ضلع برابر دارد؟", ["مستطیل معمولی", "لوزی", "مثلث"], 1, "اتاق شکل‌ها"),
+        ("اگر امروز دوشنبه باشد، ۱۰ روز دیگر چه روزی است؟", ["چهارشنبه", "پنجشنبه", "جمعه"], 1, "تقویم باستان"),
+        ("کدام عدد بر ۳ بخش‌پذیر است؟", ["۱۲۴", "۱۲۶", "۱۲۸"], 1, "دروازه اعداد"),
+        ("متضاد واژه «آشکار» چیست؟", ["پیدا", "پنهان", "روشن"], 1, "اتاق واژه‌ها"),
+        ("الگو را ادامه بده: ۵، ۱۰، ۲۰، ۴۰، ؟", ["۶۰", "۷۰", "۸۰"], 2, "تالار رشد"),
+        ("کدام گزینه یک منبع انرژی تجدیدپذیر است؟", ["زغال‌سنگ", "خورشید", "گاز طبیعی"], 1, "اتاق طبیعت"),
+        ("اگر ۳ جعبه، هرکدام ۴ مهره داشته باشند، مجموع چند مهره است؟", ["۷", "۱۲", "۱۴"], 1, "مهره‌های نگهبان"),
+        ("کدام سیاره به خورشید نزدیک‌تر است؟", ["زهره", "عطارد", "زمین"], 1, "نقشه آسمان"),
+        ("در یک ساعت چند دقیقه وجود دارد؟", ["۳۰", "۶۰", "۹۰"], 1, "ساعت شنی"),
+        ("کدام گزینه فعل است؟", ["زیبا", "دویدن", "کتاب"], 1, "کتابخانه رمز"),
+        ("آخرین رمز: ۳، ۶، ۹، ۱۲، ؟", ["۱۴", "۱۵", "۱۸"], 1, "دروازه نهایی"),
+    ],
+}
+
+
+def _render_premium_arcade_game(game: str, state: dict) -> None:
+    """A level-based, themed arcade campaign with persistent Streamlit score state."""
+    levels = PREMIUM_ARCADE_LEVELS[game]
+    total = len(levels)
+    if not state:
+        state.update(level=0, score=0, lives=3, cleared=False)
+    if state.get("cleared"):
+        st.markdown(f"""<div class="vd-game-victory"><div class="vd-game-victory-icon">✦</div><div class="vd-game-kicker">CAMPAIGN COMPLETE</div><h2>مأموریت با موفقیت تمام شد</h2><p>تمام {total} مرحله را پشت سر گذاشتی.</p><strong>{int(state.get("score",0))} امتیاز</strong></div>""", unsafe_allow_html=True)
+        if st.button("شروع ماجرای تازه", key="vd_premium_reset_" + hashlib.sha1(game.encode()).hexdigest()[:8], type="primary", use_container_width=True):
+            state.clear(); st.rerun()
+        return
+    idx = min(int(state.get("level", 0)), total - 1)
+    question, options, answer, chapter = levels[idx]
+    theme = {"سفر به سیاره‌های ناشناخته":("#56c9f2","✦","STAR EXPLORER"), "نگهبان کهکشان":("#e6ad5d","⬡","GALAXY DEFENDER"), "معبد رمزها":("#c29aff","◇","TEMPLE OF CODES")}[game]
+    st.markdown(f"""<div class="vd-game-world" style="--game-accent:{theme[0]}"><div class="vd-game-stars"></div><div class="vd-game-top"><span>{theme[2]}</span><span>CHAPTER {idx+1:02d}/{total:02d}</span></div><div class="vd-game-emblem">{theme[1]}</div><div class="vd-game-chapter">{html.escape(chapter)}</div><div class="vd-game-title">{html.escape(game)}</div><div class="vd-game-progress"><i style="width:{(idx/total)*100:.1f}%"></i></div><div class="vd-game-stats"><span>مرحله <b>{idx+1}</b> از {total}</span><span>امتیاز <b>{int(state.get("score",0))}</b></span><span>جان <b>{int(state.get("lives",3))}</b></span></div></div>""", unsafe_allow_html=True)
+    st.markdown(f"### {question}")
+    choice = st.radio("انتخاب پاسخ", options, key="vd_premium_choice_" + hashlib.sha1((game+str(idx)).encode()).hexdigest()[:12], index=None)
+    if st.button("تأیید انتخاب و رفتن به مرحله بعد", key="vd_premium_answer_" + hashlib.sha1((game+str(idx)).encode()).hexdigest()[:12], type="primary", use_container_width=True):
+        if choice is None:
+            st.warning("یک گزینه را انتخاب کن.")
+        elif options.index(choice) == answer:
+            earned = 100 + idx * 20
+            state["score"] = int(state.get("score", 0)) + earned
+            state["level"] = idx + 1
+            st.success(f"درست بود! +{earned} امتیاز")
+            if state["level"] >= total:
+                state["cleared"] = True
+                _record_game_score(game, int(state["score"]), f"پایان {total} مرحله")
+            st.rerun()
+        else:
+            state["lives"] = int(state.get("lives", 3)) - 1
+            st.error("این انتخاب درست نبود؛ یک جان از دست رفت.")
+            if state["lives"] <= 0:
+                _record_game_score(game, int(state.get("score", 0)), f"توقف در مرحله {idx+1}")
+                state.update(level=0, score=0, lives=3, cleared=False)
+            st.rerun()
+    if st.button("شروع دوباره از ابتدا", key="vd_premium_restart_" + hashlib.sha1(game.encode()).hexdigest()[:8]):
+        state.clear(); st.rerun()
+
+
 def render_games_arcade() -> None:
     st.markdown('<div class="vd-eyebrow">VARDAST ARCADE</div><div class="vd-heading">بازی‌های ور دست</div>', unsafe_allow_html=True)
-    st.caption("۱۵ بازی · چالش‌های مرحله‌ای، رکورد شخصی و رقابت امتیازی")
+    st.caption("۱۸ بازی · سه ماجرای اختصاصی مرحله‌ای، رکورد شخصی و رقابت امتیازی")
     st.markdown('<div class="vd-arcade-banner"><b>⚡ مأموریت روز</b><span>امروز یک بازی را کامل کن و رکورد تازه بساز.</span></div>', unsafe_allow_html=True)
     mission_state = st.session_state.get("vd_arcade_daily_mission", {"played": set()})
     completed_today = len(mission_state.get("played", set()))
@@ -6454,7 +6566,9 @@ def render_games_arcade() -> None:
     st.caption(GAME_DEFINITIONS[game])
     key = "vd_arcade_" + hashlib.sha1(game.encode()).hexdigest()[:10]
     state = st.session_state.setdefault(key, {})
-    if game in ("دانش عمومی", "جغرافیا", "چیستان", "درست یا نادرست", "واژه مترادف"):
+    if game in PREMIUM_ARCADE_LEVELS:
+        _render_premium_arcade_game(game, state)
+    elif game in ("دانش عمومی", "جغرافیا", "چیستان", "درست یا نادرست", "واژه مترادف"):
         qs = GAME_QUESTIONS.get(game, GAME_QUESTIONS["دانش عمومی"])
         idx = int(state.get("idx", 0)) % len(qs)
         q, options, answer = qs[idx]
@@ -6709,60 +6823,41 @@ def render_games_arcade() -> None:
                 state["active"] = False
                 st.rerun()
             st.metric("امتیاز", int(state.get("score",0)))
-    # Existing user_game_scores table; no new SQL migration is required by this code.
     with st.expander("🏆 جدول رتبه‌بندی این بازی", expanded=False):
-        try:
-            rows = (supabase.table("user_game_scores").select("*")
-                    .eq("game_key", game).order("score", desc=True).limit(30).execute()).data or []
-            if rows:
-                st.dataframe([{
-                    "بازیکن": r.get("display_name") or r.get("nickname") or "بازیکن",
-                    "امتیاز": int(r.get("score") or 0),
-                    "تاریخ": str(r.get("created_at") or "")[:10],
-                } for r in rows], use_container_width=True, hide_index=True)
-            else:
-                st.caption("هنوز رکوردی برای این بازی ثبت نشده است.")
-        except Exception as game_lb_exc:
-            st.caption(f"دریافت جدول این بازی ممکن نشد: {str(game_lb_exc)[:180]}")
+        if not db_ready():
+            st.info("برای جدول آنلاین، وارد حساب شو. رکوردهای همین نشست پایین‌تر نمایش داده می‌شوند.")
+        else:
+            try:
+                rows = (supabase.table("user_game_scores").select("display_name,score,created_at,game_key")
+                        .eq("game_key", game).order("score", desc=True).limit(30).execute()).data or []
+                if rows:
+                    st.dataframe([{"بازیکن": r.get("display_name") or "بازیکن", "امتیاز": int(r.get("score") or 0), "تاریخ": str(r.get("created_at") or "")[:10]} for r in rows], use_container_width=True, hide_index=True)
+                else:
+                    st.caption("هنوز رکوردی برای این بازی ثبت نشده است.")
+            except Exception:
+                st.warning("جدول آنلاین هنوز آماده نیست. مهاجرت SQL جدید را در Supabase اجرا کن؛ رکوردهای محلی همچنان قابل مشاهده‌اند.")
     with st.expander("🌟 برترین بازیکنان همه بازی‌ها", expanded=True):
-        try:
-            all_rows = (supabase.table("user_game_scores").select("*")
-                        .order("score", desc=True).limit(100).execute()).data or []
-            if all_rows:
-                st.dataframe([{
-                    "رتبه": i + 1,
-                    "بازیکن": row.get("display_name") or row.get("nickname") or "بازیکن",
-                    "بازی": row.get("game_key") or "—",
-                    "امتیاز": int(row.get("score") or 0),
-                    "تاریخ": str(row.get("created_at") or "")[:10],
-                } for i, row in enumerate(all_rows)], use_container_width=True, hide_index=True)
+        local_rows = st.session_state.get("vd_local_game_scores", [])
+        if not db_ready():
+            if local_rows:
+                st.dataframe([{"رتبه": i+1, "بازیکن": r.get("display_name", "بازیکن"), "بازی": r.get("game_key", "—"), "امتیاز": int(r.get("score",0))} for i,r in enumerate(sorted(local_rows,key=lambda x:int(x.get("score",0)),reverse=True))], use_container_width=True, hide_index=True)
             else:
                 st.caption("هنوز رکوردی ثبت نشده است.")
-        except Exception as global_exc:
-            local_rows = st.session_state.get("vd_local_game_scores", [])
-            if local_rows:
-                st.info("جدول آنلاین در دسترس نیست؛ رکوردهای این نشست نمایش داده می‌شوند.")
-                st.dataframe([{
-                    "رتبه": i + 1, "بازیکن": row.get("display_name", "بازیکن"),
-                    "بازی": row.get("game_key", "—"), "امتیاز": int(row.get("score", 0)),
-                    "تاریخ": str(row.get("created_at", ""))[:10],
-                } for i, row in enumerate(sorted(local_rows, key=lambda x: int(x.get("score", 0)), reverse=True))],
-                    use_container_width=True, hide_index=True)
+        else:
             try:
-                own_rows = (supabase.table("user_game_scores").select("*")
-                            .eq("user_id", str(current_user_id()))
-                            .order("score", desc=True).limit(50).execute()).data or []
-                if own_rows:
-                    st.info("دسترسی عمومی رتبه‌بندی محدود است؛ رکوردهای خودت را نمایش می‌دهیم.")
-                    st.dataframe([{
-                        "رتبه شخصی": i + 1, "بازی": row.get("game_key") or "—",
-                        "امتیاز": int(row.get("score") or 0),
-                        "تاریخ": str(row.get("created_at") or "")[:10],
-                    } for i, row in enumerate(own_rows)], use_container_width=True, hide_index=True)
+                all_rows = (supabase.table("user_game_scores").select("display_name,score,created_at,game_key")
+                            .order("score", desc=True).limit(100).execute()).data or []
+                if all_rows:
+                    st.dataframe([{"رتبه": i+1, "بازیکن": r.get("display_name") or "بازیکن", "بازی": r.get("game_key") or "—", "امتیاز": int(r.get("score") or 0), "تاریخ": str(r.get("created_at") or "")[:10]} for i,r in enumerate(all_rows)], use_container_width=True, hide_index=True)
+                elif local_rows:
+                    st.caption("هنوز رکورد آنلاین وجود ندارد؛ رکوردهای همین نشست:")
+                    st.dataframe(local_rows, use_container_width=True, hide_index=True)
                 else:
-                    st.caption(f"هنوز رکوردی برای نمایش نیست: {str(global_exc)[:180]}")
-            except Exception as own_exc:
-                st.error(f"خواندن جدول امتیازات ناموفق بود: {str(own_exc)[:220]}")
+                    st.caption("هنوز رکوردی ثبت نشده است.")
+            except Exception:
+                st.warning("جدول امتیازات در Supabase پیدا نشد یا هنوز در دسترس نیست. SQL مهاجرت را اجرا کن.")
+                if local_rows:
+                    st.dataframe(local_rows, use_container_width=True, hide_index=True)
 
 
 
@@ -6779,7 +6874,7 @@ def render_bottom_navigation() -> None:
         for col, (symbol, target) in zip(cols, items):
             with col:
                 if st.button(
-                    f"{symbol}\n{target}", key=f"vd_bottom_{target}",
+                    symbol, key=f"vd_bottom_{target}", help=target,
                     type="primary" if current == target else "secondary",
                     use_container_width=True,
                 ):
@@ -7660,7 +7755,7 @@ def apply_vardast_appearance() -> None:
       .st-key-vd_bottom_nav [data-testid="stHorizontalBlock"]{display:grid!important;
         grid-template-columns:repeat(5,minmax(0,1fr))!important;gap:5px!important}
       .st-key-vd_bottom_nav [data-testid="column"]{width:auto!important;min-width:0!important;flex:unset!important}
-      .st-key-vd_bottom_nav button{min-height:42px!important;height:42px!important;font-size:.66rem!important;
+      .st-key-vd_bottom_nav button{min-height:44px!important;height:44px!important;font-size:1.12rem!important;
         border-radius:12px 15px 11px 14px!important;padding:3px 1px!important}
     }
     """ if compact else ""
@@ -7743,10 +7838,35 @@ def render_skills_marketplace() -> None:
             except Exception as exc:
                 show_error("ذخیره مهارت ناموفق بود", exc)
 
+def render_ai_service_center() -> None:
+    """A transparent service dashboard inspired by the supplied AI tools graphic."""
+    st.markdown('<div class="vd-eyebrow">VARDAST AI SERVICE HUB</div><div class="vd-heading">مرکز سرویس‌های هوشمند</div>', unsafe_allow_html=True)
+    st.caption("الهام‌گرفته از ایده‌های API یکپارچه، ابزارهای صوتی و فضای کار هوشمند؛ وضعیت‌ها از تنظیمات واقعی همین برنامه خوانده می‌شوند.")
+    primary_ready = bool((ONEXAI_API_KEY if AI_PROVIDER == "1xai" else GROQ_API_KEY))
+    secondary_ready = bool(GROQ_API_KEY if AI_PROVIDER == "1xai" else ONEXAI_API_KEY)
+    image_ready = bool(GEMINI_API_KEY or (CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN))
+    voice_ready = True  # gTTS is already an installed application dependency.
+    transcription_ready = bool(ONEXAI_API_KEY or GROQ_API_KEY)
+    cards = [
+        ("◈", "درگاه مدل‌های زبانی", "یک مسیر واحد برای گفت‌وگو و تحلیل؛ مدل اصلی و مسیر جایگزین از تنظیمات سرور خوانده می‌شوند.", primary_ready, f"{AI_PROVIDER_LABEL} · {AI_MODEL}"),
+        ("◉", "استودیوی صدا", "خواندن پاسخ با تبدیل متن به گفتار و دریافت گفتار برای تبدیل به متن در گفتگوی ور دست.", voice_ready, "gTTS فعال · ورودی صوتی وابسته به کلید سرویس گفتار"),
+        ("✧", "ابزارهای تصویر", "تحلیل تصویر در گفت‌وگو و ابزار تولید/ویرایش تصویر در صورت پیکربندی ارائه‌دهنده.", image_ready, "ارائه‌دهنده تصویر تنظیم شده" if image_ready else "کلید سرویس تصویر روی سرور تنظیم نشده"),
+        ("▦", "فضای کار و گردش کار", "مدیریت کارها، حافظه شخصی، گنجینه فایل‌ها و مهارت‌های یاور در یک محیط.", True, "ماژول‌های داخلی ور دست"),
+        ("⌘", "مسیر جایگزین هوش مصنوعی", "در صورت تنظیم کلید سرویس دوم، امکان استفاده از مسیر جایگزین برای کاهش قطعی وجود دارد.", secondary_ready, "مسیر جایگزین پیکربندی شده" if secondary_ready else "کلید مسیر جایگزین تنظیم نشده"),
+    ]
+    cols = st.columns(2)
+    for i, (symbol, title, desc, ready, detail) in enumerate(cards):
+        with cols[i % 2]:
+            status = "آماده" if ready else "نیازمند تنظیمات سرور"
+            color = "#7ed6a4" if ready else "#e5b66b"
+            st.markdown(f'<div class="vd-service-card"><div class="vd-service-symbol">{symbol}</div><div class="vd-service-title">{title}</div><div class="vd-service-desc">{desc}</div><div class="vd-service-status" style="color:{color}">● {status}</div><div class="vd-service-detail">{html.escape(detail)}</div></div>', unsafe_allow_html=True)
+    st.info("برچسب FREE در تصویر، تضمین رایگان‌بودن API یا سرویس‌ها نیست. ور دست فقط قابلیت‌هایی را فعال نشان می‌دهد که در همین برنامه یا تنظیمات سرور واقعاً موجودند؛ کلیدهای API را داخل چت وارد نکن.")
+
+
 def render_yavar_workspace() -> None:
     st.markdown('<div class="vd-eyebrow">VARDAST PERSONAL AI</div><div class="vd-heading">🧠 یاور؛ دستیار شخصی تو</div>', unsafe_allow_html=True)
     st.markdown('<div class="vd-arcade-banner"><b>از آشفتگی تا نتیجه</b><span>برگه، تصویر، فایل یا هدف خود را بده؛ یاور برای فهمیدن، مرتب‌سازی و تبدیل آن به خروجی کمک می‌کند.</span></div>', unsafe_allow_html=True)
-    tabs = st.tabs(["گفتگو و تحلیل", "حافظه من", "بازار مهارت‌ها", "مدیریت کارها"])
+    tabs = st.tabs(["گفتگو و تحلیل", "حافظه من", "بازار مهارت‌ها", "مدیریت کارها", "مرکز سرویس‌ها"])
     with tabs[0]:
         st.caption("برای تحلیل برگه‌های دست‌نویس یا نامرتب، تصویر یا PDF را در گفتگوی اصلی بارگذاری کن.")
         render_chat_workspace()
@@ -7758,6 +7878,8 @@ def render_yavar_workspace() -> None:
             render_agent_builder()
     with tabs[3]:
         render_personal_manager()
+    with tabs[4]:
+        render_ai_service_center()
 
 
 def render_vardast_world() -> None:
