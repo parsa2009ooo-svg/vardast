@@ -76,7 +76,7 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 APP_NAME = "ور دست"
-APP_VERSION = "Vardast 7.6 | Playable 2D Platformer + Mobile Dock"
+APP_VERSION = "Vardast 7.8 | Cinematic 3D Worlds | Three Premium Worlds + Upload-to-Video + Audio Repair"
 CREATOR = "سید محمد پارسا حسینی"
 MAX_PDF_BYTES = 30 * 1024 * 1024
 MAX_TEXT_BYTES = 20 * 1024 * 1024
@@ -183,7 +183,7 @@ html,body,[class*="css"] {font-family:'Vazirmatn','IRANSans',Tahoma,Arial,sans-s
    linear-gradient(rgba(8,13,24,.88),rgba(8,13,24,.95));
  background-size:cover;background-position:center;background-attachment:scroll;
 }
-.block-container {max-width:1460px;padding-top:1.35rem;padding-bottom:8rem;}
+.block-container {max-width:1460px;padding-top:1.35rem;padding-bottom:2rem;}
 .hero {
  border:1px solid rgba(220,178,93,.30)!important;border-radius:26px!important;
  padding:1.65rem 1.8rem!important;margin-bottom:1.25rem!important;
@@ -249,46 +249,14 @@ div[data-testid="stMetric"] {
  background:rgba(75,126,207,.14);color:#dceaff;border-radius:999px;
  padding:.3rem .75rem;font-size:.78rem;
 }
-/* Floating, centered bottom navigation */
-div[class*="st-key-vd_bottom_nav"] {
- position:fixed!important;bottom:calc(12px + env(safe-area-inset-bottom))!important;
- left:50%!important;right:auto!important;transform:translateX(-50%);
- width:min( min(980px, calc(100vw - 28px)), 980px)!important;
- z-index:9999!important;box-sizing:border-box;
- padding:8px 10px!important;border:1px solid rgba(220,178,93,.34)!important;
- border-radius:24px!important;
- background:linear-gradient(135deg,rgba(17,27,46,.94),rgba(25,43,70,.91))!important;
- -webkit-backdrop-filter:blur(22px);backdrop-filter:blur(22px);
- box-shadow:0 12px 38px rgba(0,0,0,.42),inset 0 1px rgba(255,255,255,.07)!important;
-}
-div[class*="st-key-vd_bottom_nav"] [data-testid="stHorizontalBlock"]{gap:5px!important;align-items:center}
-div[class*="st-key-vd_bottom_nav"] [data-testid="column"]{min-width:0!important;padding:0!important}
-div[class*="st-key-vd_bottom_nav"] button {
- min-height:48px!important;height:48px!important;padding:5px 2px!important;
- border:1px solid transparent!important;border-radius:16px!important;
- background:transparent!important;box-shadow:none!important;
- color:#c7d5eb!important;font-size:clamp(.62rem,1.8vw,.78rem)!important;
- line-height:1.35!important;white-space:pre-line!important;
- transition:background .16s ease,border-color .16s ease,transform .16s ease!important;
-}
-div[class*="st-key-vd_bottom_nav"] button[kind="primary"] {
- background:linear-gradient(145deg,#b98b43,#765522)!important;
- border-color:rgba(244,215,157,.62)!important;color:#fff!important;
- box-shadow:0 5px 16px rgba(39,104,181,.28),inset 0 1px rgba(255,255,255,.13)!important;
-}
-div[class*="st-key-vd_bottom_nav"] button:hover{border-color:rgba(155,197,255,.3)!important;transform:translateY(-1px)}
-div[class*="st-key-vd_bottom_nav"] [data-testid="stMarkdownContainer"] p{margin:0}
 hr {border-color:rgba(165,188,225,.14)!important}
 /* Premium Vardast finish: restrained gold accents, clearer hierarchy and mobile-safe spacing. */
 .vd-heading{letter-spacing:-.02em;text-shadow:0 2px 18px rgba(0,0,0,.18)}
 .vd-card,.vd-organic-card,.vd-academy-hero{box-shadow:0 14px 34px rgba(0,0,0,.20),inset 0 1px rgba(255,255,255,.035)}
 .stTabs [aria-selected="true"]{color:#f1cc83!important;border-bottom-color:#d9ad62!important}
 .stProgress > div > div > div > div{background:linear-gradient(90deg,#9d7132,#e8c47e)!important}
-@media(max-width:600px){.block-container{padding-bottom:10.5rem!important}.vd-heading{line-height:1.45!important}}
+@media(max-width:600px){.block-container{padding-bottom:2rem!important}.vd-heading{line-height:1.45!important}}
 /* Icon-only dock: labels are available through each button's native help tooltip. */
-.st-key-vd_bottom_nav button{font-size:1.22rem!important;line-height:1!important;min-width:0!important}
-.st-key-vd_bottom_nav button p{font-size:0!important;line-height:0!important;margin:0!important}
-.st-key-vd_bottom_nav button:hover{transform:translateY(-3px) scale(1.04)!important}
 /* Animated, restrained chat surfaces */
 div[data-testid="stChatMessage"]{animation:vdMessageEnter .42s cubic-bezier(.2,.8,.2,1) both;border-radius:21px 15px 22px 14px!important;transition:transform .2s ease,box-shadow .2s ease!important}
 div[data-testid="stChatMessage"]:hover{transform:translateY(-2px);box-shadow:0 12px 30px rgba(0,0,0,.2)!important}
@@ -400,8 +368,13 @@ def get_ai_client(provider: str = AI_PROVIDER) -> Optional[OpenAI]:
 def _retryable_ai_error(exc: Exception) -> bool:
     """Fallback only for transient transport/service failures, not bad credentials."""
     status = getattr(exc, "status_code", None) or getattr(exc, "status", None)
-    if isinstance(status, int) and (status in {402, 408, 409, 425, 429} or status >= 500):
-        return True
+    if isinstance(status, int):
+        # A provider may reject a model or audio format with 400/404/415/422;
+        # retry the configured alternate provider for those compatibility failures.
+        if status in {400, 402, 404, 408, 409, 413, 415, 422, 425, 429} or status >= 500:
+            return True
+        if status in {401, 403}:
+            return False
     name = type(exc).__name__.lower()
     return any(token in name for token in (
         "timeout", "connection", "ratelimit", "internalserver", "serviceunavailable", "insufficient_quota", "billing",
@@ -1396,48 +1369,77 @@ def select_relevant_document_chunks(text: str, query: str, max_chunks: int = 5,
 
 
 def transcribe_audio(audio_file: Any, translate_to_english: bool = False) -> str:
-    """Transcribe automatically; optionally return an English translation for English-only workflows."""
-    if groq_audio is None:
-        raise RuntimeError("برای تبدیل صوت به متن، کلید API موتور انتخاب‌شده را در تنظیمات Render تعریف کن.")
+    """Transcribe with the configured provider, then try the alternate provider on failure."""
     raw = audio_file.getvalue()
+    if not raw:
+        raise ValueError("فایل صوتی خالی است؛ دوباره ضبط یا بارگذاری کن.")
     if len(raw) > 25 * 1024 * 1024:
         raise ValueError("حجم فایل صوتی بیش از ۲۵ مگابایت است؛ فایل کوتاه‌تر یا فشرده‌تر انتخاب کن.")
-    audio_tuple = (audio_file.name or "voice.wav", raw)
+    if not (_primary_ai_client or _secondary_ai_client):
+        raise RuntimeError("سرویس تبدیل گفتار تنظیم نشده است؛ کلید ONEXAI_API_KEY یا GROQ_API_KEY را بررسی کن.")
+
+    filename = str(getattr(audio_file, "name", "") or "voice.wav")
+    mime = str(getattr(audio_file, "type", "") or "audio/wav")
+    attempts = []
+    if _primary_ai_client:
+        primary_model = AI_TRANSCRIPTION_MODEL
+        attempts.append((_primary_ai_client, primary_model, AI_PROVIDER_LABEL))
+    if _secondary_ai_client:
+        if AI_PROVIDER == "1xai":
+            secondary_model = "whisper-large-v3-turbo"
+            secondary_name = "Groq پشتیبان"
+        else:
+            secondary_model = ONEXAI_TRANSCRIPTION_MODEL or "whisper-1"
+            secondary_name = "1xAi پشتیبان"
+        if not attempts or attempts[-1][0] is not _secondary_ai_client:
+            attempts.append((_secondary_ai_client, secondary_model, secondary_name))
+
+    errors = []
+    transcript = ""
+    for client, model_name, provider_name in attempts:
+        try:
+            file_tuple = (filename, raw, mime)
+            if translate_to_english:
+                try:
+                    translated = client.audio.translations.create(
+                        model=model_name, file=file_tuple, response_format="text"
+                    )
+                    translated_text = str(getattr(translated, "text", None) or translated).strip()
+                    if translated_text:
+                        return translated_text
+                except Exception as translate_exc:
+                    errors.append(f"{provider_name} ترجمه: {type(translate_exc).__name__}")
+            result = client.audio.transcriptions.create(
+                model=model_name, file=(filename, raw, mime), response_format="text"
+            )
+            transcript = str(getattr(result, "text", None) or result).strip()
+            if transcript:
+                break
+            errors.append(f"{provider_name}: پاسخ خالی")
+        except Exception as exc:
+            errors.append(f"{provider_name}: {type(exc).__name__}")
+
+    if not transcript:
+        details = "؛ ".join(errors[-4:]) or "سرویس گفتار پاسخ متنی نداد"
+        raise RuntimeError(
+            "تبدیل گفتار ناموفق بود. هر دو مسیر صوتی بررسی شدند. "
+            f"جزئیات: {details}. فرمت MP3/WAV/M4A و کلیدهای API و مدل Whisper را بررسی کن."
+        )
     if translate_to_english:
         try:
-            translated = groq_audio.audio.translations.create(
-                model=("whisper-large-v3" if AI_PROVIDER == "groq" else AI_TRANSCRIPTION_MODEL),
-                file=audio_tuple,
-                response_format="text",
+            translated = groq.chat.completions.create(
+                model=AI_MODEL,
+                messages=[
+                    {"role": "system", "content": "Translate the following speech transcript into clear, faithful English. Preserve names, numbers and meaning. Output only the translation."},
+                    {"role": "user", "content": transcript[:18000]},
+                ],
+                temperature=0.1, max_tokens=2400,
             )
-
-            value = getattr(translated, "text", None) or translated
-            result_text = str(value).strip()
-            if result_text:
-                return result_text
+            return (translated.choices[0].message.content or "").strip() or transcript
         except Exception:
-            # Fallback: transcribe in the detected/original language, then translate with the text model.
-            pass
-    result = groq_audio.audio.transcriptions.create(
-        model=AI_TRANSCRIPTION_MODEL,
-        file=audio_tuple,
-        response_format="text",
-    )
-    transcript = str(getattr(result, "text", None) or result).strip()
-    if not transcript:
-        raise RuntimeError("متنی از فایل صوتی دریافت نشد.")
-    if translate_to_english:
-        translated = groq.chat.completions.create(
-            model=AI_MODEL,
-            messages=[
-                {"role": "system", "content": "Translate the following speech transcript into clear, faithful English. Preserve names, numbers and meaning. Output only the translation."},
-                {"role": "user", "content": transcript[:18000]},
-            ],
-            temperature=0.1,
-            max_tokens=2400,
-        )
-        return (translated.choices[0].message.content or "").strip() or transcript
+            return transcript
     return transcript
+
 def make_tts(text: str, language_choice: str, slow: bool = False) -> io.BytesIO:
     lang = "en" if language_choice == "English" else "fa"
     output = io.BytesIO()
@@ -6378,25 +6380,9 @@ def render_game_studio() -> None:
 # 10-GAME ARCADE + PER-USER LEADERBOARD
 # ============================================================
 GAME_DEFINITIONS = {
-    "دانش عمومی": "پرسش چندگزینه‌ای دانشی",
-    "حدس عدد": "عدد پنهان را در کمترین تلاش پیدا کن",
-    "حافظه کارت‌ها": "جفت کارت‌های یکسان را پیدا کن",
-    "واژه‌یاب": "حروف به‌هم‌ریخته را مرتب کن",
-    "چالش ریاضی": "محاسبه سریع و دقیق",
-    "چیستان": "معمای منطقی را حل کن",
-    "الگویابی": "عضو بعدی الگو را حدس بزن",
-    "دوز": "در برابر رایانه بازی کن",
-    "واکنش سریع": "به محض آماده‌شدن روی دکمه بزن",
-    "جغرافیا": "کشورها و پایتخت‌ها را بشناس",
-    "درست یا نادرست": "دانسته‌ها را سریع ارزیابی کن",
-    "سنگ کاغذ قیچی": "در برابر رایانه بازی کن",
-    "سکوبازی دوبعدی": "ماجراجویی سکوبازی با پرش، سکه و موانع؛ قابل بازی با لمس و صفحه‌کلید",
-    "واژه مترادف": "هم‌معنی واژه‌ها را پیدا کن",
-    "محاسبه ذهنی": "جمع و تفریق سریع انجام بده",
-    "حافظه عددی": "دنباله اعداد را به خاطر بسپار",
-    "سفر به سیاره‌های ناشناخته": "ماجراجویی فضایی ۱۲ مرحله‌ای با انتخاب مسیر و حل چالش‌ها",
-    "نگهبان کهکشان": "دفاع تاکتیکی ۱۲ مرحله‌ای با ارتقای سپر و تصمیم‌های هوشمند",
-    "معبد رمزها": "ماجرای معمایی ۱۵ مرحله‌ای در تالارهای باستانی",
+    "Hollow Wake 2.0": "ماجراجویی رازآلود دریایی؛ فانوس‌ها را روشن کن، یادگارها را پیدا کن و از مه عبور کن.",
+    "The Shadow of the Czar": "ماجرای معمایی در قصر یخ‌زده؛ سرنخ‌ها را جمع کن و بی‌صدا راه خروج را پیدا کن.",
+    "不问凡尘 (Bu Wen Fan Chen)": "سفر فانتزی شرقی در کوهستان‌های ابری؛ مهرهای یشم را جمع کن و دروازه آسمان را باز کن.",
 }
 GAME_QUESTIONS = {
     "دانش عمومی": [
@@ -6609,336 +6595,68 @@ draw();requestAnimationFrame(tick)}reset();tick();})();
 
 
 def render_games_arcade() -> None:
-    st.markdown('<div class="vd-eyebrow">VARDAST ARCADE</div><div class="vd-heading">بازی‌های ور دست</div>', unsafe_allow_html=True)
-    st.caption("۱۸ بازی · سه ماجرای اختصاصی مرحله‌ای، رکورد شخصی و رقابت امتیازی")
-    st.markdown('<div class="vd-arcade-banner"><b>⚡ مأموریت روز</b><span>امروز یک بازی را کامل کن و رکورد تازه بساز.</span></div>', unsafe_allow_html=True)
-    mission_state = st.session_state.get("vd_arcade_daily_mission", {"played": set()})
-    completed_today = len(mission_state.get("played", set()))
-    st.progress(min(1.0, completed_today / 3), text=f"پیشرفت مأموریت امروز: {completed_today} از ۳ بازی")
-    if not db_ready():
-        st.info("برای ثبت رکورد و رتبه‌بندی، ابتدا وارد حساب شو.")
-    difficulty = st.select_slider("سطح رقابت", options=["آموزشی", "حرفه‌ای", "نابغه"], value="حرفه‌ای", key="vd_arcade_difficulty")
-    score_multiplier = {"آموزشی": 1, "حرفه‌ای": 2, "نابغه": 3}[difficulty]
-    game = st.selectbox("انتخاب بازی", list(GAME_DEFINITIONS), key="vd_game_name")
+    # Three cinematic 3D adventures with first-person and third-person cameras.
+    st.markdown('<div class="vd-eyebrow">VARDAST ORIGINAL WORLDS</div><div class="vd-heading">سه جهان ماجراجویی ور دست</div>', unsafe_allow_html=True)
+    st.caption("سه جهان سه‌بعدی سینمایی با نورپردازی پویا، محیط اختصاصی، کنترل لمسی و دوربین اول‌شخص/سوم‌شخص.")
+    game = st.selectbox("انتخاب جهان", list(GAME_DEFINITIONS), key="vd_game_name")
     st.caption(GAME_DEFINITIONS[game])
-    key = "vd_arcade_" + hashlib.sha1(game.encode()).hexdigest()[:10]
-    state = st.session_state.setdefault(key, {})
-    if game == "سکوبازی دوبعدی":
-        _render_2d_platformer()
-    elif game in PREMIUM_ARCADE_LEVELS:
-        _render_premium_arcade_game(game, state)
-    elif game in ("دانش عمومی", "جغرافیا", "چیستان", "درست یا نادرست", "واژه مترادف"):
-        qs = GAME_QUESTIONS.get(game, GAME_QUESTIONS["دانش عمومی"])
-        idx = int(state.get("idx", 0)) % len(qs)
-        q, options, answer = qs[idx]
-        st.markdown(f"### {q}")
-        choice = st.radio("پاسخ", options, key=key+"_choice", index=None)
-        if st.button("ثبت پاسخ", key=key+"_submit", type="primary"):
-            if choice is None:
-                st.warning("یک گزینه انتخاب کن.")
-            elif options.index(choice) == answer:
-                earned = 100 * score_multiplier
-                score = earned + int(state.get("score", 0))
-                state.update(score=score, idx=idx+1)
-                st.success(f"درست بود! {earned} امتیاز گرفتی.")
-                if idx+1 >= len(qs):
-                    _record_game_score(game, score, "پایان دور")
-                    state.update(idx=0, score=0)
-                st.rerun()
-            else:
-                st.error("این پاسخ درست نیست. پاسخ درست: " + options[answer])
-                state.update(idx=idx+1)
-                if idx+1 >= len(qs):
-                    _record_game_score(game, int(state.get("score",0)), "پایان دور")
-                    state.update(idx=0, score=0)
-                st.rerun()
-        st.metric("امتیاز این دور", int(state.get("score", 0)))
-    elif game == "حدس عدد":
-        if "target" not in state:
-            state.update(target=__import__("secrets").randint(1, 30), tries=0, done=False)
-        guess = st.number_input("یک عدد بین ۱ تا ۳۰", 1, 30, 15, key=key+"_guess")
-        if st.button("حدس بزن", key=key+"_guess_btn", disabled=bool(state.get("done"))):
-            state["tries"] += 1
-            if int(guess) == state["target"]:
-                score = max(10, 120 - 10*(state["tries"]-1))
-                st.success(f"آفرین! در {state['tries']} تلاش پیدا کردی.")
-                _record_game_score(game, score, f"تلاش: {state['tries']}")
-                state["done"] = True
-            elif int(guess) < state["target"]:
-                st.info("عدد پنهان بزرگ‌تر است.")
-            else:
-                st.info("عدد پنهان کوچک‌تر است.")
-        if st.button("شروع دور تازه", key=key+"_reset"):
-            state.update(target=__import__("secrets").randint(1,30), tries=0, done=False)
-            st.rerun()
-        st.caption(f"تعداد تلاش: {state['tries']}")
-    elif game == "حافظه کارت‌ها":
-        symbols = ["🍎","🚀","🎈","⭐","🎵","🌙"]
-        if "deck" not in state:
-            import random
-            deck = symbols * 2
-            random.shuffle(deck)
-            state.update(deck=deck, opened=[], matched=[], moves=0, finished=False)
-        cols = st.columns(4)
-        for i, symbol in enumerate(state["deck"]):
-            with cols[i % 4]:
-                shown = i in state["opened"] or i in state["matched"]
-                if st.button(symbol if shown else "؟", key=f"{key}_card_{i}", use_container_width=True, disabled=shown or state["finished"]):
-                    if len(state["opened"]) < 2:
-                        state["opened"].append(i)
-                        if len(state["opened"]) == 2:
-                            a,b=state["opened"]
-                            state["moves"] += 1
-                            if state["deck"][a] == state["deck"][b]:
-                                state["matched"].extend([a,b])
-                                state["opened"]=[]
-                            else:
-                                state["mismatch"] = True
-                            if len(state["matched"]) == len(state["deck"]):
-                                state["finished"]=True
-                                _record_game_score(game, max(20, 200-state["moves"]*10), f"حرکت: {state['moves']}")
-                        st.rerun()
-        if state.get("mismatch"):
-            st.warning("این دو کارت یکسان نیستند. بعد از دیدنشان، برای ادامه بزن.")
-            if st.button("ادامه بازی", key=key+"_mismatch_continue"):
-                state["opened"]=[]
-                state["mismatch"]=False
-                st.rerun()
-        st.caption(f"حرکت‌ها: {state['moves']} · جفت‌های پیدا شده: {len(state['matched'])//2} از ۶")
-        if st.button("چیدمان تازه", key=key+"_new"):
-            del st.session_state[key]
-            st.rerun()
-    elif game == "واژه‌یاب":
-        import random
-        if "word_idx" not in state: state.update(word_idx=0, score=0)
-        scrambled, answer = WORD_PUZZLES[state["word_idx"] % len(WORD_PUZZLES)]
-        st.markdown(f"### حروف را مرتب کن: `{scrambled}`")
-        guess = st.text_input("واژه", key=key+"_word")
-        if st.button("بررسی واژه", key=key+"_word_btn"):
-            if re.sub(r"\s+","",guess).lower() == re.sub(r"\s+","",answer).lower():
-                state["score"] += 50
-                st.success("درست است!")
-            else: st.error("هنوز درست نیست؛ دوباره تلاش کن.")
-            state["word_idx"] += 1
-            if state["word_idx"] % len(WORD_PUZZLES) == 0:
-                _record_game_score(game, state["score"], "واژه‌یابی")
-                state["score"] = 0
-            st.rerun()
-        st.metric("امتیاز", state["score"])
-    elif game == "چالش ریاضی":
-        import random
-        if "math_a" not in state: state.update(math_a=random.randint(3,18), math_b=random.randint(2,12), score=0, rounds=0)
-        a,b=state["math_a"],state["math_b"]
-        st.markdown(f"### {a} × {b} = ؟")
-        ans=st.number_input("پاسخ",0,500,0,key=key+"_math")
-        if st.button("ثبت جواب",key=key+"_math_btn"):
-            if ans==a*b: state["score"]+=40; st.success("آفرین!")
-            else: st.error(f"پاسخ درست {a*b} بود.")
-            state["rounds"]+=1; state["math_a"]=random.randint(3,18); state["math_b"]=random.randint(2,12)
-            if state["rounds"]>=5:
-                _record_game_score(game,state["score"],"۵ پرسش")
-                state.update(score=0,rounds=0)
-            st.rerun()
-        st.metric("امتیاز",state["score"])
-    elif game == "الگویابی":
-        patterns=[("۲، ۴، ۶، ۸، ؟","۱۰"),("۱، ۱، ۲، ۳، ۵، ؟","۸"),("۳، ۶، ۱۲، ۲۴، ؟","۴۸")]
-        idx=int(state.get("idx",0))%len(patterns); seq,answer=patterns[idx]
-        st.markdown(f"### عضو بعدی الگو: {seq}")
-        val=st.text_input("عدد بعدی",key=key+"_pattern")
-        if st.button("بررسی",key=key+"_pattern_btn"):
-            if val.strip().translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹","0123456789"))==answer:
-                state["score"]=int(state.get("score",0))+60; st.success("درست!")
-            else: st.error("پاسخ درست: "+answer)
-            state["idx"]=idx+1
-            if idx+1==len(patterns):
-                _record_game_score(game,state["score"],"حل الگو")
-                state.update(idx=0,score=0)
-            st.rerun()
-        st.metric("امتیاز",int(state.get("score",0)))
-    elif game == "دوز":
-        board=state.setdefault("board",[""]*9)
-        turn=state.setdefault("turn","X")
-        winner=state.get("winner","")
-        def winner_of(b):
-            lines=((0,1,2),(3,4,5),(6,7,8),(0,3,6),(1,4,7),(2,5,8),(0,4,8),(2,4,6))
-            return next((b[a] for a,c,d in lines if b[a] and b[a]==b[c]==b[d]),"")
-        cols=st.columns(3)
-        for i in range(9):
-            with cols[i%3]:
-                if st.button(board[i] or "　",key=f"{key}_tic_{i}",use_container_width=True,disabled=bool(winner or board[i])):
-                    board[i]="X"
-                    if not winner_of(board) and "" in board:
-                        avail=[j for j,x in enumerate(board) if not x]
-                        # Deterministic blocking/winning preference.
-                        move=avail[0]
-                        for j in avail:
-                            trial=board.copy(); trial[j]="O"
-                            if winner_of(trial)=="O": move=j; break
-                        for j in avail:
-                            trial=board.copy(); trial[j]="X"
-                            if winner_of(trial)=="X": move=j; break
-                        board[move]="O"
-                    winner=winner_of(board)
-                    if winner:
-                        state["winner"]=winner
-                        if winner=="X": _record_game_score(game,100,"پیروزی در دوز")
-                    elif "" not in board:
-                        state["winner"]="draw"
-                    st.rerun()
-        if state.get("winner"): st.info("نتیجه: "+("بردی!" if state["winner"]=="X" else "مساوی" if state["winner"]=="draw" else "رایانه برنده شد."))
-        if st.button("شروع دوباره",key=key+"_tic_reset"):
-            state.clear(); st.rerun()
-    elif game == "واکنش سریع":
-        if "ready_at" not in state: state.update(phase="idle",ready_at=0)
-        if state["phase"]=="idle":
-            if st.button("آماده‌ام",key=key+"_ready"):
-                state["phase"]="wait"; state["ready_at"]=time.time()+__import__("secrets").randbelow(4)+1
-                st.info("منتظر علامت سبز بمان...")
-        elif state["phase"]=="wait":
-            if time.time() >= state["ready_at"]:
-                state["phase"]="go"; state["started"]=time.time(); st.rerun()
-            else:
-                st.info("هنوز نه! کمی صبر کن و دوباره صفحه را تازه کن یا دکمه بررسی را بزن.")
-                if st.button("بررسی زمان",key=key+"_check"):
-                    if time.time()>=state["ready_at"]:
-                        state["phase"]="go"; state["started"]=time.time()
-                    else: st.warning("هنوز آماده نشده!")
-                    st.rerun()
-        else:
-            st.success("حالا بزن!")
-            if st.button("زدم!",key=key+"_hit"):
-                elapsed=max(0.001,time.time()-state["started"])
-                score=max(1,int(500- elapsed*250))
-                st.metric("زمان واکنش",f"{elapsed:.3f} ثانیه")
-                _record_game_score(game,score,f"{elapsed:.3f}s")
-                state.clear(); state.update(phase="idle",ready_at=0)
-    elif game == "سنگ کاغذ قیچی":
-        import random
-        choices = ["سنگ", "کاغذ", "قیچی"]
-        player = st.radio("انتخاب تو", choices, horizontal=True, key=key+"_choice")
-        if st.button("شروع مسابقه", key=key+"_play", type="primary"):
-            computer = random.choice(choices)
-            st.write(f"انتخاب رایانه: **{computer}**")
-            if player == computer:
-                st.info("مساوی شد؛ امتیازی تغییر نکرد.")
-            elif (player, computer) in {("سنگ","قیچی"),("کاغذ","سنگ"),("قیچی","کاغذ")}:
-                state["score"] = int(state.get("score",0)) + 25
-                st.success("این دور را بردی! ۲۵ امتیاز")
-            else:
-                st.warning("این دور را رایانه برد.")
-            state["rounds"] = int(state.get("rounds",0)) + 1
-            if state["rounds"] >= 5:
-                _record_game_score(game, int(state.get("score",0)), "۵ دور")
-                state.update(score=0, rounds=0)
-            st.rerun()
-        st.metric("امتیاز پنج دور", int(state.get("score",0)))
-    elif game == "محاسبه ذهنی":
-        import random
-        if "a" not in state:
-            state.update(a=random.randint(10,60), b=random.randint(5,35), op=random.choice(["+","-"]), score=0, rounds=0)
-        a,b,op = state["a"],state["b"],state["op"]
-        answer = a+b if op=="+" else a-b
-        st.markdown(f"### {a} {op} {b} = ؟")
-        user_answer = st.number_input("پاسخ", min_value=-100, max_value=200, value=0, key=key+"_answer")
-        if st.button("بررسی پاسخ", key=key+"_check", type="primary"):
-            if int(user_answer) == answer:
-                state["score"] = int(state.get("score",0)) + 30
-                st.success("درست بود؛ ۳۰ امتیاز!")
-            else:
-                st.info(f"پاسخ درست: {answer}")
-            state["rounds"] = int(state.get("rounds",0)) + 1
-            state.update(a=random.randint(10,60), b=random.randint(5,35), op=random.choice(["+","-"]))
-            if state["rounds"] >= 5:
-                _record_game_score(game, int(state.get("score",0)), "۵ محاسبه")
-                state.update(score=0, rounds=0)
-            st.rerun()
-        st.caption(f"مرحله {int(state.get('rounds',0))+1} از ۵")
-        st.metric("امتیاز", int(state.get("score",0)))
-    elif game == "حافظه عددی":
-        import random
-        if "sequence" not in state:
-            state.update(sequence=[random.randint(1,9) for _ in range(3)], level=3, score=0, active=False)
-        if not state.get("active"):
-            st.write("این دنباله را به خاطر بسپار:")
-            st.markdown("## " + " — ".join(str(x) for x in state["sequence"]))
-            if st.button("پنهان کن و پاسخ بده", key=key+"_hide", type="primary"):
-                state["active"] = True
-                st.rerun()
-        else:
-            st.write(f"دنباله {state['level']} رقمی را به همان ترتیب وارد کن.")
-            response = st.text_input("دنباله عددی", key=key+"_memory_input", placeholder="مثلاً ۳۷۲")
-            if st.button("ثبت دنباله", key=key+"_memory_submit"):
-                normalized = response.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹","0123456789")).replace(" ","")
-                expected = "".join(str(x) for x in state["sequence"])
-                if normalized == expected:
-                    state["score"] += state["level"] * 10
-                    st.success("عالی! مرحله بعد سخت‌تر می‌شود.")
-                    state["level"] = min(8, state["level"]+1)
-                else:
-                    st.info("این دور تمام شد؛ دنباله درست: " + expected)
-                    _record_game_score(game, int(state["score"]), f"سطح {state['level']}")
-                    state.update(level=3, score=0)
-                state["sequence"] = [random.randint(1,9) for _ in range(state["level"])]
-                state["active"] = False
-                st.rerun()
-            st.metric("امتیاز", int(state.get("score",0)))
-    with st.expander("🏆 جدول رتبه‌بندی این بازی", expanded=False):
-        if not db_ready():
-            st.info("برای جدول آنلاین، وارد حساب شو. رکوردهای همین نشست پایین‌تر نمایش داده می‌شوند.")
-        else:
-            try:
-                rows = (supabase.table("user_game_scores").select("display_name,score,created_at,game_key")
-                        .eq("game_key", game).order("score", desc=True).limit(30).execute()).data or []
-                if rows:
-                    st.dataframe([{"بازیکن": r.get("display_name") or "بازیکن", "امتیاز": int(r.get("score") or 0), "تاریخ": str(r.get("created_at") or "")[:10]} for r in rows], use_container_width=True, hide_index=True)
-                else:
-                    st.caption("هنوز رکوردی برای این بازی ثبت نشده است.")
-            except Exception:
-                st.warning("جدول آنلاین هنوز آماده نیست. مهاجرت SQL جدید را در Supabase اجرا کن؛ رکوردهای محلی همچنان قابل مشاهده‌اند.")
-    with st.expander("🌟 برترین بازیکنان همه بازی‌ها", expanded=True):
-        local_rows = st.session_state.get("vd_local_game_scores", [])
-        if not db_ready():
-            if local_rows:
-                st.dataframe([{"رتبه": i+1, "بازیکن": r.get("display_name", "بازیکن"), "بازی": r.get("game_key", "—"), "امتیاز": int(r.get("score",0))} for i,r in enumerate(sorted(local_rows,key=lambda x:int(x.get("score",0)),reverse=True))], use_container_width=True, hide_index=True)
-            else:
-                st.caption("هنوز رکوردی ثبت نشده است.")
-        else:
-            try:
-                all_rows = (supabase.table("user_game_scores").select("display_name,score,created_at,game_key")
-                            .order("score", desc=True).limit(100).execute()).data or []
-                if all_rows:
-                    st.dataframe([{"رتبه": i+1, "بازیکن": r.get("display_name") or "بازیکن", "بازی": r.get("game_key") or "—", "امتیاز": int(r.get("score") or 0), "تاریخ": str(r.get("created_at") or "")[:10]} for i,r in enumerate(all_rows)], use_container_width=True, hide_index=True)
-                elif local_rows:
-                    st.caption("هنوز رکورد آنلاین وجود ندارد؛ رکوردهای همین نشست:")
-                    st.dataframe(local_rows, use_container_width=True, hide_index=True)
-                else:
-                    st.caption("هنوز رکوردی ثبت نشده است.")
-            except Exception:
-                st.warning("جدول امتیازات در Supabase پیدا نشد یا هنوز در دسترس نیست. SQL مهاجرت را اجرا کن.")
-                if local_rows:
-                    st.dataframe(local_rows, use_container_width=True, hide_index=True)
-
-
-
-# ============================================================
-# WORKSPACE NAVIGATION
-# ============================================================
-def render_bottom_navigation() -> None:
-    """Bottom navigation built from buttons to avoid stale radio widget state."""
-    items = [("⌂", "خانه"), ("▤", "چت"), ("🧠", "یاور"), ("🌍", "جهان"),
-             ("＋", "ساختن"), ("▥", "گنجینه"), ("◈", "اکسپلور"), ("🎮", "بازی‌ها"), ("♧", "آکادمی"), ("⚙", "تنظیمات")]
-    current = st.session_state.get("vd_tab", "خانه")
-    with st.container(key="vd_bottom_nav"):
-        cols = st.columns(len(items), gap="small")
-        for col, (symbol, target) in zip(cols, items):
-            with col:
-                if st.button(
-                    symbol, key=f"vd_bottom_{target}", help=target,
-                    type="primary" if current == target else "secondary",
-                    use_container_width=True,
-                ):
-                    st.session_state.vd_tab = target
-                    st.rerun()
+    game_config = {
+        "Hollow Wake 2.0": {"subtitle":"THE LAST LIGHTHOUSE", "accent":"#7be0e5", "sky1":"#061827", "sky2":"#153b54", "ground":"#102d3b", "glow":"#b6f7ee", "item":"✦", "goal":"روشن‌کردن فانوس دریایی", "story":"کشتی در دریای مه‌آلود گم شده؛ نورهای پراکنده را پیدا کن و مسیر فانوس را فعال کن.", "kind":"sea"},
+        "The Shadow of the Czar": {"subtitle":"THE FROSTBOUND PALACE", "accent":"#e5c17a", "sky1":"#101728", "sky2":"#39465d", "ground":"#29384b", "glow":"#ffe3a2", "item":"◇", "goal":"یافتن سه مُهر سلطنتی", "story":"در قصر برفی، سرنخ‌ها را پیدا کن، از سایه‌های نگهبان دور بمان و دروازه خروج را باز کن.", "kind":"snow"},
+        "不问凡尘 (Bu Wen Fan Chen)": {"subtitle":"JADE MOUNTAIN CHRONICLES", "accent":"#b9a3ff", "sky1":"#17152f", "sky2":"#4b477b", "ground":"#302b58", "glow":"#d8c8ff", "item":"❀", "goal":"جمع‌آوری مهرهای یشم", "story":"از پل‌های معلق و باغ‌های آسمانی بگذر؛ مهرهای یشم را پیدا کن تا دروازه آسمان گشوده شود.", "kind":"jade"},
+    }[game]
+    cfg = json.dumps(game_config, ensure_ascii=False)
+    game_html = r'''<!doctype html><html lang="fa"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><style>
+*{box-sizing:border-box}html,body{margin:0;padding:0;background:transparent;color:#eef5ff;font-family:Tahoma,Arial,sans-serif}.shell{border:1px solid #ffffff24;border-radius:22px;overflow:hidden;background:linear-gradient(145deg,#071321,#13243b);box-shadow:0 20px 60px #0009}.top{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 15px;background:#071321dd;border-bottom:1px solid #ffffff18}.brand{font-size:10px;letter-spacing:2px;color:var(--accent);font-weight:900}.title{font-size:17px;font-weight:900;margin-top:4px}.stats{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}.pill{font-size:10px;padding:7px 9px;border-radius:30px;background:#ffffff10;border:1px solid #ffffff20}.viewport{position:relative;background:#06101d}.viewport canvas{width:100%;height:auto;display:block;aspect-ratio:900/510;touch-action:none}.overlay{position:absolute;inset:0;display:none;place-items:center;text-align:center;padding:20px;background:#030914cc;backdrop-filter:blur(7px)}.overlay.show{display:grid}.modal{max-width:420px;padding:24px;border-radius:20px;border:1px solid var(--accent);background:linear-gradient(145deg,#1a2c45,#091523);box-shadow:0 20px 60px #000b}.modal h2{color:var(--accent);margin:0 0 8px}.modal p{font-size:13px;line-height:1.9;color:#d5e0f0}.modal button,.ctrl,.camera{border:1px solid #ffffff35;border-radius:13px;background:linear-gradient(145deg,#304b68,#14263d);color:#fff;font-weight:900;padding:10px 15px}.modal button{background:var(--accent);color:#102033}.hud{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 13px 4px;font-size:11px;color:#c5d4e8}.bar{height:5px;background:#ffffff18;margin:8px 13px 10px;border-radius:9px;overflow:hidden}.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent),#fff);box-shadow:0 0 15px var(--accent)}.controls{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 12px 13px}.pad{display:flex;gap:7px}.ctrl{min-width:54px;height:46px;font-size:17px;touch-action:none}.ctrl.jump{background:linear-gradient(145deg,var(--accent),#6d7892);color:#101b2a}.righttools{display:flex;gap:7px;align-items:center}.camera{font-size:11px;padding:10px 11px}.hint{text-align:center;padding:0 10px 12px;color:#9eb1ca;font-size:10px;line-height:1.8}.load{padding:35px;text-align:center;color:#dce8f8}
+@media(max-width:520px){.top{padding:10px}.title{font-size:14px}.pill{font-size:9px;padding:6px}.ctrl{min-width:48px;height:44px}.camera{font-size:10px;padding:9px 8px}.controls{padding:7px 8px 10px}}
+</style></head><body><div class="shell" id="shell"><div class="top"><div><div class="brand" id="subtitle"></div><div class="title" id="title"></div></div><div class="stats"><span class="pill" id="score">امتیاز: ۰</span><span class="pill" id="stage">مرحله ۱</span><span class="pill" id="lives">انرژی: ۳</span></div></div><div class="viewport"><canvas id="game" width="900" height="510"></canvas><div class="overlay" id="overlay"><div class="modal"><h2 id="resultTitle"></h2><p id="resultText"></p><button id="again">شروع دوباره</button></div></div></div><div class="hud"><span id="objective"></span><span id="collected">یادگار: ۰/۸</span></div><div class="bar"><i id="progress"></i></div><div class="controls"><div class="pad"><button class="ctrl" id="left">◀</button><button class="ctrl" id="right">▶</button></div><div class="righttools"><button class="camera" id="camera">دوربین: سوم‌شخص</button><button class="ctrl jump" id="jump">پرش ⤒</button><button class="camera" id="restart">از نو</button></div></div><div class="hint">حرکت: دکمه‌ها یا WASD / جهت‌ها · پرش: Space · تغییر زاویه: دکمه دوربین · با کشیدن انگشت/ماوس دوربین را بچرخان.</div><div class="load" id="load">در حال بارگذاری جهان سه‌بعدی…</div></div>
+<script type="module">
+const G=__CONFIG__;const $=id=>document.getElementById(id);const root=$('shell');root.style.setProperty('--accent',G.accent);$('subtitle').textContent=G.subtitle;$('title').textContent=G.kind==='sea'?'Hollow Wake 2.0':G.kind==='snow'?'The Shadow of the Czar':'不问凡尘 · Bu Wen Fan Chen';$('objective').textContent=G.goal;$('objective').title=G.story;
+let THREE;try{THREE=await import('https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js')}catch(e){$('load').innerHTML='کتابخانه سه‌بعدی بارگذاری نشد. اتصال اینترنت مرورگر را بررسی و صفحه را دوباره بارگذاری کن.';throw e}
+const scene=new THREE.Scene();const palettes={sea:{fog:0x061c2b,sky:0x0a2d43,floor:0x0b3947,accent:0x73dce4,light:0x9cecf0},snow:{fog:0x182538,sky:0x283b55,floor:0x7e94a9,accent:0xe6c887,light:0xffe6b2},jade:{fog:0x211e43,sky:0x514d82,floor:0x334b4c,accent:0xb9a3ff,light:0xd9ccff}};const P=palettes[G.kind];scene.background=new THREE.Color(P.sky);scene.fog=new THREE.FogExp2(P.fog,.012);
+const camera=new THREE.PerspectiveCamera(66,900/510,.1,220);const renderer=new THREE.WebGLRenderer({canvas:$('game'),antialias:true,alpha:false,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.6));renderer.setSize(900,510,false);renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.15;
+scene.add(new THREE.HemisphereLight(0xbddcff,0x152235, G.kind==='snow'?1.15:1.35));const key=new THREE.DirectionalLight(0xffedcf,3.1);key.position.set(-18,30,20);key.castShadow=true;key.shadow.mapSize.set(1024,1024);key.shadow.camera.left=-45;key.shadow.camera.right=45;key.shadow.camera.top=45;key.shadow.camera.bottom=-45;scene.add(key);const rim=new THREE.PointLight(P.light,22,38);rim.position.set(0,8,-8);scene.add(rim);
+const mat=(color,rough=.82,metal=0)=>new THREE.MeshStandardMaterial({color,roughness:rough,metalness:metal});const mats={ground:mat(P.floor),stone:mat(G.kind==='snow'?0x66788f:G.kind==='jade'?0x46565b:0x1a4a57),dark:mat(0x111b2b),gold:mat(G.kind==='snow'?0xd5b36f:0x9de8e8,.3,.65),accent:mat(P.accent,.25,.35),wood:mat(0x493b37),ice:mat(0xb8d4e8,.28,.15),jade:mat(0x64b99b,.25,.35)};
+function mesh(geo,material,x,y,z,sx=1,sy=1,sz=1,shadow=true){const m=new THREE.Mesh(geo,material);m.position.set(x,y,z);m.scale.set(sx,sy,sz);m.castShadow=shadow;m.receiveShadow=true;scene.add(m);return m}
+const floor=mesh(new THREE.PlaneGeometry(180,100),mats.ground,0,-.25,-34,1,1,1);floor.rotation.x=-Math.PI/2;const grid=new THREE.GridHelper(180,70,G.kind==='snow'?0x9cb4ca: P.accent,0x456078);grid.position.set(0,-.22,-30);grid.material.transparent=true;grid.material.opacity=.13;scene.add(grid);
+// Distant atmospheric silhouettes and game-specific landmarks.
+function tower(x,z,h,r,material){mesh(new THREE.CylinderGeometry(r*.72,r,h,8),material,x,h/2,z);mesh(new THREE.ConeGeometry(r*1.4,r*1.8,8),mats.dark,x,h+r*.7,z)}
+if(G.kind==='sea'){
+ for(let i=0;i<16;i++){let x=(i%8-3.5)*8,z=-18-Math.floor(i/8)*18;let coral=mesh(new THREE.ConeGeometry(1.1,5+i%3,7),i%2?mats.accent:mats.jade,x,2,z);coral.rotation.z=(i%3-1)*.25}
+ for(let i=0;i<7;i++){let x=-25+i*8;mesh(new THREE.BoxGeometry(4,1.2,2),mats.wood,x,.6,-13-i%2*5);mesh(new THREE.BoxGeometry(.3,5, .3),mats.wood,x,3,-13-i%2*5)}
+ tower(22,-45,17,4,mats.stone);mesh(new THREE.CylinderGeometry(2,3,2,12),mats.gold,22,17,-45);const beacon=new THREE.PointLight(0x72efff,40,65);beacon.position.set(22,18,-45);scene.add(beacon);
+}else if(G.kind==='snow'){
+ for(let i=0;i<11;i++){let x=(i-5)*8,z=-18-(i%3)*13;mesh(new THREE.ConeGeometry(3,9+i%4,6),mats.ice,x,4.5,z);mesh(new THREE.ConeGeometry(2.5,6,6),mat(0xe7f1fa),x,7,z)}
+ for(let i=0;i<5;i++){let x=-12+i*6;tower(x,-28,12+(i%2)*5,2.4,mats.stone);mesh(new THREE.ConeGeometry(3.6,5,4),mats.gold,x,14+(i%2)*5,-28)}
+ mesh(new THREE.BoxGeometry(28,2,9),mats.stone,0,1,-28);mesh(new THREE.BoxGeometry(18,1,2),mats.ice,0,2.2,-28);
+}else{
+ for(let i=0;i<13;i++){let x=(i-6)*8,z=-20-(i%4)*12;mesh(new THREE.ConeGeometry(4,13+i%3*3,7),mats.jade,x,6,z);mesh(new THREE.ConeGeometry(2.5,8,7),mats.stone,x,12,z)}
+ for(let i=0;i<5;i++){let x=-16+i*8;mesh(new THREE.BoxGeometry(5,.6,4),mats.gold,x,4,-25-i%2*4);tower(x,-25-i%2*4,10,1.5,mats.jade)}
+ const temple=mesh(new THREE.BoxGeometry(13,6,8),mats.stone,0,4,-48);mesh(new THREE.ConeGeometry(10,4,4),mats.gold,0,9,-48).rotation.y=Math.PI/4;
+}
+// Scattered rock formations frame the playable route.
+for(let i=0;i<30;i++){let x=(Math.random()-.5)*90,z=-5-Math.random()*75;let rock=mesh(new THREE.DodecahedronGeometry(.7+Math.random()*1.7,0),i%3?mats.stone:mats.dark,x,.35,z,.9, .55+Math.random(),1.1);rock.rotation.set(Math.random(),Math.random(),Math.random())}
+// Walkable route, collectible relics and a glowing exit arch.
+const route=[];for(let i=0;i<9;i++){let x=-18+i*4.5,z=-7-(i%3)*3;const platform=mesh(new THREE.BoxGeometry(5,.8,6),i%2?mats.stone:mats.ground,x,-.1,z);route.push(platform)}
+const relics=[];for(let i=0;i<8;i++){const geo=G.kind==='jade'?new THREE.OctahedronGeometry(.75,1):new THREE.IcosahedronGeometry(.72,1);const crystal=mesh(geo,mats.accent,-16+i*4.5,1.8,-9-(i%3)*3,1,1.25,1);const light=new THREE.PointLight(P.light,4,7);light.position.copy(crystal.position);scene.add(light);relics.push({mesh:crystal,light,got:false})}
+const gate=new THREE.Group();const archMat=new THREE.MeshStandardMaterial({color:P.accent,emissive:P.accent,emissiveIntensity:1.1,metalness:.5,roughness:.25});const leftPost=new THREE.Mesh(new THREE.CylinderGeometry(.35,.5,6,12),archMat);leftPost.position.set(-2,3,0);gate.add(leftPost);const rightPost=leftPost.clone();rightPost.position.x=2;gate.add(rightPost);const topBar=new THREE.Mesh(new THREE.TorusGeometry(2, .35,12,32,Math.PI),archMat);topBar.rotation.z=Math.PI;topBar.position.y=5.7;gate.add(topBar);gate.position.set(24,0,-27);scene.add(gate);const gateLight=new THREE.PointLight(P.light,14,20);gateLight.position.set(24,4,-27);scene.add(gateLight);
+// Player avatar: a detailed stylized explorer, with a first-person eye anchor.
+const player=new THREE.Group();const body=mesh(new THREE.CapsuleGeometry(.62,1.1,5,10),mat(G.kind==='sea'?0x244c62:G.kind==='snow'?0x4a5265:0x315b54,.58,.18),0,0,0);body.position.set(0,1.25,0);player.add(body);const hood=mesh(new THREE.SphereGeometry(.52,16,12),mats.dark,0,2.15,0);player.add(hood);const visor=mesh(new THREE.SphereGeometry(.29,16,10),mats.gold,0,2.17,-.36,1,.65,.5);player.add(visor);const pack=mesh(new THREE.BoxGeometry(.65,.8,.35),mats.wood,0,1.35,.55);player.add(pack);player.position.set(-20,0,0);scene.add(player);const eye=new THREE.Object3D();eye.position.set(0,2.25,-.2);player.add(eye);
+let keys={left:false,right:false,forward:false,back:false},score=0,lives=3,ended=false,first=false,yaw=0,pitch=-.12,vy=0,onGround=true,frame=0;const worldBounds={minX:-28,maxX:29,minZ:-44,maxZ:10};
+function hud(){ $('score').textContent='امتیاز: '+score;$('lives').textContent='انرژی: '+lives;let n=relics.filter(r=>r.got).length;$('collected').textContent='یادگار: '+n+'/8';$('progress').style.width=(n/8*100)+'%'}function finish(win){ended=true;$('resultTitle').textContent=win?'دروازه گشوده شد!':'ماجراجویی متوقف شد';$('resultText').textContent=win?'تمام یادگارها را پیدا کردی. امتیاز نهایی: '+score:'انرژی تمام شد؛ می‌توانی دوباره تلاش کنی.';$('overlay').classList.add('show')}
+function reset(){player.position.set(-20,0,0);player.rotation.y=0;score=0;lives=3;vy=0;ended=false;relics.forEach(r=>{r.got=false;r.mesh.visible=true;r.light.visible=true});$('overlay').classList.remove('show');hud()}function toggleCamera(){first=!first;$('camera').textContent='دوربین: '+(first?'اول‌شخص':'سوم‌شخص');body.visible=hood.visible=visor.visible=pack.visible=!first}
+$('camera').onclick=toggleCamera;$('restart').onclick=reset;$('again').onclick=reset;
+function bind(id,down,up){const el=$(id);el.addEventListener('pointerdown',e=>{e.preventDefault();down()});['pointerup','pointerleave','pointercancel'].forEach(ev=>el.addEventListener(ev,e=>{e.preventDefault();up&&up()}))}bind('left',()=>keys.left=true,()=>keys.left=false);bind('right',()=>keys.right=true,()=>keys.right=false);bind('jump',()=>{if(onGround&&!ended){vy=8.2;onGround=false}});
+window.addEventListener('keydown',e=>{if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown',' ','w','a','s','d','W','A','S','D'].includes(e.key))e.preventDefault();if(e.key==='ArrowLeft'||e.key==='a'||e.key==='A')keys.left=true;if(e.key==='ArrowRight'||e.key==='d'||e.key==='D')keys.right=true;if(e.key==='ArrowUp'||e.key==='w'||e.key==='W')keys.forward=true;if(e.key==='ArrowDown'||e.key==='s'||e.key==='S')keys.back=true;if(e.key===' '&&onGround&&!ended){vy=8.2;onGround=false}});window.addEventListener('keyup',e=>{if(['ArrowLeft','a','A'].includes(e.key))keys.left=false;if(['ArrowRight','d','D'].includes(e.key))keys.right=false;if(['ArrowUp','w','W'].includes(e.key))keys.forward=false;if(['ArrowDown','s','S'].includes(e.key))keys.back=false});
+let dragging=false,lastX=0,lastY=0;const canvas=$('game');canvas.addEventListener('pointerdown',e=>{dragging=true;lastX=e.clientX;lastY=e.clientY;canvas.setPointerCapture?.(e.pointerId)});canvas.addEventListener('pointermove',e=>{if(!dragging)return;let dx=e.clientX-lastX,dy=e.clientY-lastY;lastX=e.clientX;lastY=e.clientY;yaw-=dx*.006;pitch=Math.max(-.65,Math.min(.35,pitch+dy*.003))});canvas.addEventListener('pointerup',()=>dragging=false);canvas.addEventListener('pointercancel',()=>dragging=false);
+function update(dt){if(!ended){const speed=8.5*dt;let forward=(keys.forward?1:0)-(keys.back?1:0),side=(keys.right?1:0)-(keys.left?1:0);const angle=yaw;const dx=(Math.sin(angle)*forward+Math.cos(angle)*side)*speed;const dz=(-Math.cos(angle)*forward+Math.sin(angle)*side)*speed;player.position.x=THREE.MathUtils.clamp(player.position.x+dx,worldBounds.minX,worldBounds.maxX);player.position.z=THREE.MathUtils.clamp(player.position.z+dz,worldBounds.minZ,worldBounds.maxZ);if(forward||side)player.rotation.y=Math.atan2(dx,-dz);vy-=19*dt;player.position.y+=vy*dt;if(player.position.y<=0){player.position.y=0;vy=0;onGround=true}relics.forEach((r,i)=>{if(r.got)return;r.mesh.rotation.y+=dt*1.3;r.mesh.position.y=1.8+Math.sin(frame*.045+i)*.22;r.light.position.copy(r.mesh.position);if(player.position.distanceTo(r.mesh.position)<2.0){r.got=true;r.mesh.visible=false;r.light.visible=false;score+=125;hud()}});if(player.position.distanceTo(gate.position)<4){if(relics.every(r=>r.got))finish(true);else $('objective').textContent='برای باز کردن دروازه، همه ۸ یادگار را جمع کن.'}gate.rotation.y=Math.sin(frame*.008)*.08;}
+}
+function cameraUpdate(){if(first){const dir=new THREE.Vector3(Math.sin(yaw),pitch,-Math.cos(yaw));const pos=new THREE.Vector3();eye.getWorldPosition(pos);camera.position.copy(pos);camera.lookAt(pos.clone().add(dir.multiplyScalar(10)))}else{const target=new THREE.Vector3(player.position.x,player.position.y+1.7,player.position.z);const offset=new THREE.Vector3(Math.sin(yaw)*7,3.5+pitch*4,Math.cos(yaw)*7);camera.position.lerp(target.clone().add(offset),.12);camera.lookAt(target.clone().add(new THREE.Vector3(0,.2,-2)))} }
+let prev=performance.now();function animate(now){requestAnimationFrame(animate);const dt=Math.min(.04,(now-prev)/1000);prev=now;frame++;update(dt);cameraUpdate();renderer.render(scene,camera)}
+$('load').style.display='none';hud();animate(performance.now());window.addEventListener('resize',()=>{const w=canvas.clientWidth||900;renderer.setSize(w,w*510/900,false);camera.aspect=900/510;camera.updateProjectionMatrix()});
+</script></body></html>'''.replace('__CONFIG__', cfg)
+    components.html(game_html, height=735, scrolling=False)
+    st.caption("بازی‌ها با Three.js و WebGL داخل مرورگر اجرا می‌شوند. برای بهترین کیفیت، مرورگر به‌روز و شتاب‌دهی گرافیکی فعال باشد؛ رکورد آنلاین این نسخه هنوز متصل نشده است.")
 
 
 def _on_create_select_change() -> None:
@@ -7132,81 +6850,93 @@ def _json2video_movie_from_response(payload: Any) -> dict[str, Any]:
 
 
 def render_json2video_studio() -> None:
-    """Agnes Video V2.0 text/image-to-video integration; credentials remain server-side."""
-    _vd_studio_head("▶", "استودیوی ویدئوی ور دست", "تبدیل متن یا تصویر به ویدئوی متحرک با Agnes")
+    """Generate a video from a user-uploaded image or text, without a paid worker."""
+    _vd_studio_head("▶", "استودیوی ویدئوی ور دست", "عکس را مستقیم بارگذاری کن و آن را به ویدئو تبدیل کن.")
     if not AGNES_API_KEY:
-        st.warning("اتصال Agnes آماده نیست. متغیر AGNES_API_KEY را در Environment سرویس Render تنظیم کن.")
-        st.code("AGNES_API_KEY", language="text")
+        st.warning("اتصال موتور ویدئو آماده نیست. متغیر AGNES_API_KEY را در Environment سرویس Render بررسی کن.")
         return
-    st.caption("موتور رایگان Flash به‌صورت صف غیرهم‌زمان کار می‌کند. هر خروجی فعلی ۴ تا ۱۲ ثانیه است؛ سقف کلی پروژه ور دست ۲۰ ثانیه در نظر گرفته شده و مونتاژ چند صحنه در مرحله بعدی توسعه قرار دارد.")
-    mode = st.radio("روش ساخت", ["تبدیل متن به ویدئو", "متحرک‌سازی تصویر با لینک عمومی"], horizontal=True, key="vd_agnes_mode")
-    prompt = st.text_area("توصیف حرکت و صحنه", height=130, max_chars=3500, key="vd_agnes_prompt", placeholder="مثلاً حرکت آرام دوربین به جلو، حرکت طبیعی سوژه، نورپردازی سینمایی...")
-    image_url = ""
-    if mode == "متحرک‌سازی تصویر با لینک عمومی":
-        image_url = st.text_input("لینک مستقیم و عمومی تصویر", key="vd_agnes_image_url", placeholder="https://...")
-        st.caption("تصویر باید با لینک HTTPS عمومی در دسترس سرویس Agnes باشد؛ فایل خصوصی یا لینک نیازمند ورود پذیرفته نمی‌شود.")
+    st.caption("برای متحرک‌سازی، عکس را از دستگاه خودت بارگذاری کن؛ لینک عمومی لازم نیست. عکس در فضای خصوصی ذخیره و فقط با لینک امضاشده کوتاه‌مدت به موتور ویدئو فرستاده می‌شود.")
+    prompt = st.text_area("توصیف حرکت و صحنه", height=120, max_chars=3500, key="vd_agnes_prompt", placeholder="مثلاً دوربین آرام به سوژه نزدیک شود، حرکت طبیعی باشد و نورپردازی سینمایی حفظ شود...")
+    uploaded_image = st.file_uploader("بارگذاری عکس برای تبدیل به ویدئو (اختیاری)", type=["png", "jpg", "jpeg", "webp"], key="vd_agnes_image_upload")
+    if uploaded_image:
+        st.image(uploaded_image, caption="تصویر انتخاب‌شده", use_container_width=True)
     ratio = st.selectbox("کادر ویدئو", ["افقی 16:9", "عمودی 9:16", "مربعی 1:1"], key="vd_agnes_ratio")
-    clip_seconds = st.slider("مدت کلیپ فعلی (ثانیه)", 4, 12, 8, key="vd_agnes_seconds")
-    if st.button("ارسال درخواست ساخت ویدئو", type="primary", use_container_width=True, key="vd_agnes_submit"):
+    clip_seconds = st.slider("مدت کلیپ", 4, 12, 8, key="vd_agnes_seconds")
+    if st.button("ساخت ویدئو", type="primary", use_container_width=True, key="vd_agnes_submit"):
         if not prompt.strip():
-            st.warning("توصیف ویدئو را وارد کن.")
-        elif mode.startswith("متحرک") and not image_url.lower().startswith("https://"):
-            st.warning("برای متحرک‌سازی، لینک مستقیم HTTPS لازم است.")
+            st.warning("توصیف حرکت و صحنه را وارد کن.")
         else:
-            width, height = {"افقی 16:9":(1152,768), "عمودی 9:16":(768,1152), "مربعی 1:1":(896,896)}[ratio]
-            payload = {"model": AGNES_VIDEO_MODEL, "prompt": prompt.strip(), "mode": "img2video" if image_url else "text", "seconds": str(clip_seconds), "size": "720P", "aspect_ratio": ratio.split()[1]}
-            if image_url:
-                payload["first_frame"] = image_url.strip()
+            payload = {"model": AGNES_VIDEO_MODEL, "prompt": prompt.strip(), "mode": "img2video" if uploaded_image else "text", "seconds": str(clip_seconds), "size": "720P", "aspect_ratio": ratio.split()[1]}
             try:
                 if not db_ready():
-                    raise RuntimeError("برای صف پایدار و سهمیه امن، اتصال Supabase لازم است.")
+                    raise RuntimeError("برای سهمیه روزانه و بارگذاری امن عکس، اتصال Supabase لازم است.")
                 reserve_daily_video_slot()
-                queued = supabase.rpc("vardast_enqueue_job", {"p_kind":"agnes_video", "p_payload":payload}).execute()
-                job_data = queued.data
-                if isinstance(job_data, list) and job_data:
-                    job_data = job_data[0]
-                job_id = (job_data or {}).get("job_id") or (job_data or {}).get("id")
-                if not job_id:
-                    raise RuntimeError("شناسه کار صف از پایگاه داده دریافت نشد؛ مهاجرت SQL را اجرا کن.")
-                st.session_state["vd_agnes_job_id"] = str(job_id)
-                st.session_state["vd_agnes_video_status"] = "queued"
-                st.success("درخواست وارد صف پایدار شد؛ کارگر ویدئو آن را پردازش می‌کند.")
+                if uploaded_image:
+                    raw = uploaded_image.getvalue()
+                    if not raw or len(raw) > 15 * 1024 * 1024:
+                        raise ValueError("عکس خالی است یا حجم آن بیشتر از ۱۵ مگابایت است.")
+                    ext = {"image/png":"png", "image/jpeg":"jpg", "image/webp":"webp"}.get(uploaded_image.type, "jpg")
+                    object_path = f"video-inputs/{current_user_id()}/{uuid.uuid4().hex}.{ext}"
+                    storage = supabase.storage.from_(USER_LIBRARY_BUCKET)
+                    storage.upload(object_path, raw, file_options={"content-type": uploaded_image.type or "image/jpeg", "upsert":"false"})
+                    signed = storage.create_signed_url(object_path, 3600)
+                    if isinstance(signed, dict):
+                        signed_url = signed.get("signedURL") or signed.get("signed_url") or signed.get("signedUrl")
+                    else:
+                        signed_url = str(signed or "")
+                    if not signed_url:
+                        raise RuntimeError("لینک امن موقت عکس ساخته نشد؛ دسترسی bucket خصوصی را بررسی کن.")
+                    if signed_url.startswith("/"):
+                        signed_url = SUPABASE_URL.rstrip("/") + signed_url
+                    payload["first_frame"] = signed_url
+                headers = {"Authorization": f"Bearer {AGNES_API_KEY}", "Content-Type":"application/json"}
+                response = HTTP.post(f"{AGNES_API_BASE}/v1/videos", headers=headers, json=payload, timeout=(15, 90))
+                response.raise_for_status()
+                data = response.json()
+                video_id = data.get("video_id") or data.get("task_id") or data.get("id")
+                if not video_id:
+                    raise RuntimeError("موتور ویدئو شناسه پردازش برنگرداند: " + str(data)[:300])
+                st.session_state["vd_agnes_video_id"] = str(video_id)
+                st.session_state["vd_agnes_video_status"] = "processing"
+                st.session_state["vd_agnes_video_url"] = ""
+                st.success("درخواست به موتور ویدئو رسید؛ برای دریافت نتیجه، وضعیت را بررسی کن.")
             except Exception as exc:
                 release_daily_video_slot()
-                show_error("ارسال ویدئو ناموفق بود", exc)
-    job_id = st.session_state.get("vd_agnes_job_id")
-    if job_id:
+                show_error("ارسال درخواست ویدئو ناموفق بود", exc)
+    video_id = st.session_state.get("vd_agnes_video_id")
+    if video_id:
         st.divider()
-        st.caption(f"شناسه کار: {job_id} · وضعیت: {st.session_state.get('vd_agnes_video_status','queued')}")
-        if st.button("به‌روزرسانی وضعیت کار", key="vd_agnes_poll", use_container_width=True):
+        st.caption(f"شناسه پردازش: {video_id} · وضعیت: {st.session_state.get('vd_agnes_video_status','processing')}")
+        if st.button("بررسی وضعیت ویدئو", key="vd_agnes_poll", use_container_width=True):
             try:
-                rows = (supabase.table("generation_jobs").select("id,status,result,error,updated_at")
-                        .eq("id", job_id).eq("user_id", current_user_id()).limit(1).execute().data or [])
-                if not rows:
-                    raise RuntimeError("کار پیدا نشد یا متعلق به این حساب نیست.")
-                row = rows[0]
-                status = str(row.get("status") or "queued")
-                st.session_state["vd_agnes_video_status"] = status
-                if status == "completed":
-                    result = row.get("result") or {}
+                headers = {"Authorization": f"Bearer {AGNES_API_KEY}"}
+                response = HTTP.get(
+                    f"{AGNES_API_BASE}/agnesapi", headers=headers,
+                    params={"video_id":video_id, "model_name":AGNES_VIDEO_MODEL}, timeout=(15, 60)
+                )
+                response.raise_for_status()
+                result = response.json()
+                status = str(result.get("status") or "processing").lower()
+                if status in {"completed", "complete", "success", "done"}:
                     url = result.get("video_url") or result.get("url")
-                    if url:
-                        st.session_state["vd_agnes_video_url"] = url
-                        st.success("ویدئو آماده شد.")
-                    else:
-                        st.warning("کار تکمیل شده اما لینک ویدئو ثبت نشده است.")
-                elif status == "failed":
+                    if not url:
+                        raise RuntimeError("وضعیت تکمیل شد اما لینک ویدئو در پاسخ وجود ندارد.")
+                    st.session_state["vd_agnes_video_status"] = "completed"
+                    st.session_state["vd_agnes_video_url"] = url
+                    st.success("ویدئو آماده شد.")
+                elif status in {"failed", "error"}:
+                    st.session_state["vd_agnes_video_status"] = "failed"
                     release_daily_video_slot()
-                    st.error(f"پردازش ناموفق بود: {row.get('error') or 'خطای نامشخص'}")
+                    st.error("ساخت ویدئو ناموفق بود: " + str(result.get("error") or result.get("message") or "خطای نامشخص")[:350])
                 else:
-                    st.info(f"کار در صف یا در حال پردازش است: {status}")
+                    st.session_state["vd_agnes_video_status"] = status
+                    st.info("ویدئو هنوز در حال پردازش است؛ کمی بعد دوباره وضعیت را بررسی کن.")
             except Exception as exc:
-                show_error("بررسی وضعیت کار ناموفق بود", exc)
+                show_error("بررسی وضعیت ویدئو ناموفق بود", exc)
         saved = st.session_state.get("vd_agnes_video_url")
         if saved:
             st.video(saved)
             st.markdown(f"[دریافت ویدئو]({saved})")
-
 
 
 def render_create_workspace() -> None:
@@ -7317,14 +7047,19 @@ def render_chat_workspace() -> None:
                 else:
                     st.markdown("**متن تشخیص‌داده‌شده:**")
                     st.info(voice_text)
+                    message_count_before = len(st.session_state.messages)
                     handle_user_prompt(voice_text)
-                    # The answer is stored by handle_user_prompt; retrieve the latest assistant turn.
-                    latest_answer = next((m.get("content", "") for m in reversed(st.session_state.messages) if m.get("role") == "assistant"), "")
+                    # Only speak an assistant answer created by this voice turn; never replay an older answer.
+                    new_turn_messages = st.session_state.messages[message_count_before:]
+                    latest_answer = next((m.get("content", "") for m in reversed(new_turn_messages) if m.get("role") == "assistant"), "")
                     if latest_answer:
-                        with st.spinner("در حال آماده‌سازی پاسخ صوتی..."):
-                            spoken = make_tts(latest_answer, "فارسی")
-                        st.markdown("**پاسخ صوتی ور دست:**")
-                        st.audio(spoken.getvalue(), format="audio/mp3")
+                        try:
+                            with st.spinner("در حال آماده‌سازی پاسخ صوتی..."):
+                                spoken = make_tts(latest_answer, "فارسی")
+                            st.markdown("**پاسخ صوتی ور دست:**")
+                            st.audio(spoken.getvalue(), format="audio/mp3")
+                        except Exception as tts_exc:
+                            st.warning("پاسخ متنی آماده شد، اما سرویس تبدیل متن به صدا در دسترس نبود: " + str(tts_exc)[:220])
             except Exception as voice_exc:
                 show_error("ویس‌چت انجام نشد", voice_exc)
     if send:
@@ -7715,26 +7450,6 @@ def apply_vardast_appearance() -> None:
     light = st.session_state.get("vd_theme", "تیره") == "روشن"
     compact_css = """
     .block-container{padding-top:.75rem!important;padding-bottom:10.5rem!important}
-    /* Floating premium bottom navigation dock */
-    .st-key-vd_bottom_nav{position:fixed!important;z-index:9999!important;left:50%!important;
-      transform:translateX(-50%)!important;bottom:max(10px,env(safe-area-inset-bottom))!important;
-      width:min(1120px,calc(100vw - 24px))!important;padding:9px 11px 8px!important;
-      border:1px solid rgba(220,178,93,.34)!important;border-radius:22px!important;
-      background:linear-gradient(135deg,rgba(13,25,45,.96),rgba(22,39,67,.94))!important;
-      box-shadow:0 12px 38px rgba(0,0,0,.42),inset 0 1px rgba(255,255,255,.09)!important;
-      backdrop-filter:blur(18px)!important;-webkit-backdrop-filter:blur(18px)!important}
-    .st-key-vd_bottom_nav [data-testid="stHorizontalBlock"]{gap:5px!important;align-items:center!important}
-    .st-key-vd_bottom_nav button{min-height:46px!important;height:46px!important;padding:5px 3px!important;
-      border-radius:13px 18px 12px 17px!important;border:1px solid rgba(145,177,225,.24)!important;
-      background:linear-gradient(145deg,rgba(43,70,111,.86),rgba(27,47,77,.92))!important;
-      color:#dce8fa!important;font-size:.72rem!important;font-weight:700!important;line-height:1.15!important;
-      white-space:pre-line!important;box-shadow:0 4px 12px rgba(0,0,0,.15),inset 0 1px rgba(255,255,255,.07)!important;transition:all .18s ease!important}
-    .st-key-vd_bottom_nav button[kind="primary"]{
-      background:linear-gradient(145deg,#4d83c7,#2e5c99)!important;color:#fff!important;
-      border-color:rgba(174,207,255,.75)!important;box-shadow:0 5px 16px rgba(55,112,185,.36),inset 0 1px rgba(255,255,255,.18)!important}
-    .st-key-vd_bottom_nav button:hover{border-color:rgba(230,190,111,.45)!important;
-      background:rgba(220,178,93,.13)!important;color:#fff!important;transform:translateY(-2px)}
-    .st-key-vd_bottom_nav button[kind="primary"]:hover{background:linear-gradient(145deg,#ffdc91,#e3aa50)!important;color:#17263d!important}
     .vd-academy-hero{padding:22px 22px 18px;border:1px solid rgba(139,174,222,.30);
       border-radius:24px 16px 26px 14px;background:radial-gradient(circle at 88% 8%,rgba(86,137,207,.34),transparent 38%),
       linear-gradient(135deg,#1a3154,#101d33 72%);box-shadow:0 14px 34px rgba(0,0,0,.20);margin:8px 0 18px}
@@ -7782,14 +7497,7 @@ def apply_vardast_appearance() -> None:
 
     @media(max-width:640px){
       .vd-overview-strip{grid-template-columns:1fr 1fr}.vd-overview-credit{grid-column:1/-1}
-      .block-container{padding-bottom:13rem!important}
-      .st-key-vd_bottom_nav{width:calc(100vw - 14px)!important;bottom:max(6px,env(safe-area-inset-bottom))!important;
-        padding:7px 6px 7px!important;border-radius:19px!important;max-height:118px!important}
-      .st-key-vd_bottom_nav [data-testid="stHorizontalBlock"]{display:grid!important;
-        grid-template-columns:repeat(5,minmax(0,1fr))!important;grid-auto-rows:42px!important;gap:5px!important}
-      .st-key-vd_bottom_nav [data-testid="column"]{width:auto!important;min-width:0!important;flex:unset!important}
-      .st-key-vd_bottom_nav button{min-height:40px!important;height:40px!important;font-size:1.05rem!important;
-        border-radius:12px 15px 11px 14px!important;padding:3px 1px!important}
+      .block-container{padding-bottom:2rem!important}
     }
     """ if compact else ""
     light_css = """
@@ -8037,7 +7745,6 @@ def main() -> None:
     # Load memory scoped to the authenticated user before constructing any AI context.
     load_smart_memory()
     render_sidebar()
-    render_bottom_navigation()
     tab=st.session_state.get("vd_tab","خانه")
     if tab=="خانه":
         render_home_workspace(); return
