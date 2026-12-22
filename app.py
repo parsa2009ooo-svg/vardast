@@ -138,7 +138,11 @@ CLOUDFLARE_API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
 CLOUDFLARE_IMAGE_MODEL = os.getenv("CLOUDFLARE_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell").strip()
 CLOUDFLARE_EDIT_MODEL = os.getenv("CLOUDFLARE_EDIT_MODEL", "@cf/black-forest-labs/flux-2-klein-9b").strip()
 EXPLORE_BUCKET = os.getenv("VARDAST_EXPLORE_BUCKET", "vardast-explore").strip()
-VARDAST_ADMIN_EMAILS = {x.strip().lower() for x in os.getenv("VARDAST_ADMIN_EMAILS", "").split(",") if x.strip()}
+VARDAST_OWNER_EMAIL = "parsa13882009ooo@gmail.com"
+VARDAST_ADMIN_EMAILS = {VARDAST_OWNER_EMAIL} | {x.strip().lower() for x in os.getenv("VARDAST_ADMIN_EMAILS", "").split(",") if x.strip()}
+AGNES_API_KEY = os.getenv("AGNES_API_KEY", "").strip()
+AGNES_API_BASE = os.getenv("AGNES_API_BASE", "https://apihub.agnes-ai.com").strip().rstrip("/")
+AGNES_VIDEO_MODEL = os.getenv("AGNES_VIDEO_MODEL", "agnes-video-2.5-flash").strip()
 IMAGE_DAILY_USER_LIMIT = max(1, int(os.getenv("IMAGE_DAILY_USER_LIMIT", "2")))
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
 SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "").strip()
@@ -7073,129 +7077,81 @@ def _json2video_movie_from_response(payload: Any) -> dict[str, Any]:
 
 
 def render_json2video_studio() -> None:
-    """Reliable JSON2Video text-to-video workflow; credentials remain server-side."""
-    _vd_studio_head("▶", "استودیوی ویدئوی ور دست", "ساخت کلیپ متنی با رندر ابری JSON2Video")
-    api_key = str(os.getenv("JSON2VIDEO_API_KEY", "") or "").strip()
-    if not api_key:
-        st.warning("اتصال ویدئو هنوز تنظیم نشده است. در Render متغیر JSON2VIDEO_API_KEY را با کلید API تنظیم کن.")
-        st.code("JSON2VIDEO_API_KEY", language="text")
+    """Agnes Video V2.0 text/image-to-video integration; credentials remain server-side."""
+    _vd_studio_head("▶", "استودیوی ویدئوی ور دست", "تبدیل متن یا تصویر به ویدئوی متحرک با Agnes")
+    if not AGNES_API_KEY:
+        st.warning("اتصال Agnes آماده نیست. متغیر AGNES_API_KEY را در Environment سرویس Render تنظیم کن.")
+        st.code("AGNES_API_KEY", language="text")
         return
-
-    st.markdown("#### ساخت ویدئوی متنی")
-    title = st.text_input("عنوان ویدئو", value="ویدئوی من", max_chars=90, key="vd_j2v_title")
-    script_text = st.text_area("متن ویدئو", placeholder="متن یا سناریوی کوتاه خودت را بنویس...",
-                               height=180, max_chars=5000, key="vd_j2v_script")
-    duration = st.slider("مدت ویدئو (ثانیه)", 5, 30, 15, 5, key="vd_j2v_duration")
-    ratio = st.selectbox("ابعاد ویدئو", ["افقی 16:9", "عمودی 9:16", "مربعی 1:1"], key="vd_j2v_ratio")
-
-    if st.button("ساخت ویدئو", type="primary", use_container_width=True, key="vd_j2v_submit"):
-        if not script_text.strip():
-            st.warning("ابتدا متن ویدئو را بنویس.")
-        elif not title.strip():
-            st.warning("عنوان ویدئو را وارد کن.")
+    st.caption("موتور رایگان Flash به‌صورت صف غیرهم‌زمان کار می‌کند. هر خروجی فعلی ۴ تا ۱۲ ثانیه است؛ سقف کلی پروژه ور دست ۲۰ ثانیه در نظر گرفته شده و مونتاژ چند صحنه در مرحله بعدی توسعه قرار دارد.")
+    mode = st.radio("روش ساخت", ["تبدیل متن به ویدئو", "متحرک‌سازی تصویر با لینک عمومی"], horizontal=True, key="vd_agnes_mode")
+    prompt = st.text_area("توصیف حرکت و صحنه", height=130, max_chars=3500, key="vd_agnes_prompt", placeholder="مثلاً حرکت آرام دوربین به جلو، حرکت طبیعی سوژه، نورپردازی سینمایی...")
+    image_url = ""
+    if mode == "متحرک‌سازی تصویر با لینک عمومی":
+        image_url = st.text_input("لینک مستقیم و عمومی تصویر", key="vd_agnes_image_url", placeholder="https://...")
+        st.caption("تصویر باید با لینک HTTPS عمومی در دسترس سرویس Agnes باشد؛ فایل خصوصی یا لینک نیازمند ورود پذیرفته نمی‌شود.")
+    ratio = st.selectbox("کادر ویدئو", ["افقی 16:9", "عمودی 9:16", "مربعی 1:1"], key="vd_agnes_ratio")
+    clip_seconds = st.slider("مدت کلیپ فعلی (ثانیه)", 4, 12, 8, key="vd_agnes_seconds")
+    if st.button("ارسال درخواست ساخت ویدئو", type="primary", use_container_width=True, key="vd_agnes_submit"):
+        if not prompt.strip():
+            st.warning("توصیف ویدئو را وارد کن.")
+        elif mode.startswith("متحرک") and not image_url.lower().startswith("https://"):
+            st.warning("برای متحرک‌سازی، لینک مستقیم HTTPS لازم است.")
         else:
-            chunks = [x.strip() for x in re.split(r"(?<=[.!؟؛])\s+|\n+", script_text.strip()) if x.strip()]
-            chunks = chunks[:8] or [script_text.strip()]
-            # Distribute the exact requested duration; avoid rounding each scene independently.
-            base = round(float(duration) / len(chunks), 2)
-            scene_durations = [base] * len(chunks)
-            scene_durations[-1] = round(float(duration) - sum(scene_durations[:-1]), 2)
-            safe_title = title.strip()[:90]
-            scenes = []
-            for chunk, scene_duration in zip(chunks, scene_durations):
-                # JSON2Video text is plain text, not HTML. HTML-escaping here visibly
-                # printed entities such as &amp; and &lt; in rendered videos.
-                body = chunk[:900]
-                scenes.append({
-                    "duration": scene_duration,
-                    "background-color": "#101B2D",
-                    "elements": [
-                        {"type": "text", "text": safe_title, "start": 0,
-                         "duration": scene_duration, "position": "top-center", "width": 900,
-                         "settings": {"font-family": "Noto Sans Arabic", "font-size": "5vw",
-                                      "font-weight": "800", "color": "#E8BD70",
-                                      "text-align": "center", "direction": "rtl",
-                                      "line-height": "1.3"}},
-                        {"type": "text", "text": body, "start": 0.35,
-                         "duration": max(1, scene_duration - 0.35), "position": "center", "width": 900,
-                         "settings": {"font-family": "Noto Sans Arabic", "font-size": "4vw",
-                                      "font-weight": "600", "color": "#F7F4EC",
-                                      "text-align": "center", "direction": "rtl",
-                                      "line-height": "1.6"}}
-                    ]
-                })
-            resolution = {"افقی 16:9": "full-hd", "عمودی 9:16": "instagram-story",
-                          "مربعی 1:1": "squared"}[ratio]
-            movie_payload = {"resolution": resolution, "scenes": scenes,
-                             "comment": "Created with Vardast"}
-            reserved = False
+            width, height = {"افقی 16:9":(1152,768), "عمودی 9:16":(768,1152), "مربعی 1:1":(896,896)}[ratio]
+            payload = {"model": AGNES_VIDEO_MODEL, "prompt": prompt.strip(), "mode": "img2video" if image_url else "text", "seconds": str(clip_seconds), "size": "720P", "aspect_ratio": ratio.split()[1]}
+            if image_url:
+                payload["first_frame"] = image_url.strip()
             try:
+                if not db_ready():
+                    raise RuntimeError("برای صف پایدار و سهمیه امن، اتصال Supabase لازم است.")
                 reserve_daily_video_slot()
-                reserved = True
-                response = HTTP.post(
-                    "https://api.json2video.com/v2/movies",
-                    headers={"x-api-key": api_key, "Content-Type": "application/json", "Accept": "application/json"},
-                    json=movie_payload, timeout=(15, 90)
-                )
-                if response.status_code >= 400:
-                    raise RuntimeError(f"JSON2Video ({response.status_code}): {response.text[:650]}")
-                data = response.json()
-                movie = _json2video_movie_from_response(data)
-                project_id = movie.get("project") or data.get("project") or data.get("project_id") or data.get("id")
-                if not project_id:
-                    raise RuntimeError(f"شناسه پروژه در پاسخ سرویس پیدا نشد: {str(data)[:500]}")
-                st.session_state["vd_j2v_project"] = str(project_id)
-                st.session_state["vd_j2v_title_saved"] = title.strip()
-                st.session_state["vd_j2v_last_status"] = str(movie.get("status") or "created").lower()
-                st.session_state["vd_j2v_last_movie"] = movie
-                st.session_state.pop("vd_j2v_video_url", None)
-                st.success("درخواست رندر ثبت شد. وضعیت را بررسی کن تا فایل نهایی آماده شود.")
-                _invalidate_daily_quota_cache()
+                queued = supabase.rpc("vardast_enqueue_job", {"p_kind":"agnes_video", "p_payload":payload}).execute()
+                job_data = queued.data
+                if isinstance(job_data, list) and job_data:
+                    job_data = job_data[0]
+                job_id = (job_data or {}).get("job_id") or (job_data or {}).get("id")
+                if not job_id:
+                    raise RuntimeError("شناسه کار صف از پایگاه داده دریافت نشد؛ مهاجرت SQL را اجرا کن.")
+                st.session_state["vd_agnes_job_id"] = str(job_id)
+                st.session_state["vd_agnes_video_status"] = "queued"
+                st.success("درخواست وارد صف پایدار شد؛ کارگر ویدئو آن را پردازش می‌کند.")
             except Exception as exc:
-                if reserved:
-                    release_daily_video_slot()
-                show_error("ساخت ویدئو ناموفق بود", exc)
-
-    project_id = st.session_state.get("vd_j2v_project")
-    if project_id:
+                release_daily_video_slot()
+                show_error("ارسال ویدئو ناموفق بود", exc)
+    job_id = st.session_state.get("vd_agnes_job_id")
+    if job_id:
         st.divider()
-        st.markdown("#### وضعیت آخرین ویدئو")
-        st.caption(f"پروژه: {project_id}")
-        if st.button("بررسی وضعیت و دریافت ویدئو", key="vd_j2v_check", use_container_width=True):
+        st.caption(f"شناسه کار: {job_id} · وضعیت: {st.session_state.get('vd_agnes_video_status','queued')}")
+        if st.button("به‌روزرسانی وضعیت کار", key="vd_agnes_poll", use_container_width=True):
             try:
-                status_response = HTTP.get(
-                    "https://api.json2video.com/v2/movies", params={"project": project_id},
-                    headers={"x-api-key": api_key, "Accept": "application/json"}, timeout=(15, 60)
-                )
-                if status_response.status_code >= 400:
-                    raise RuntimeError(f"JSON2Video ({status_response.status_code}): {status_response.text[:500]}")
-                result = status_response.json()
-                movie = _json2video_movie_from_response(result)
-                status = str(movie.get("status") or result.get("status") or "processing").lower()
-                st.session_state["vd_j2v_last_status"] = status
-                st.session_state["vd_j2v_last_movie"] = movie
-                video_url = movie.get("url") or movie.get("video_url") or movie.get("download_url")
-                if status in {"done", "completed", "success", "finished"} and video_url:
-                    st.success("ویدئو آماده است.")
-                    st.video(video_url)
-                    st.markdown(f"[دریافت فایل MP4]({video_url})")
-                    st.session_state["vd_j2v_video_url"] = video_url
-                    if movie.get("duration"):
-                        st.caption(f"مدت نهایی: {movie.get('duration')} ثانیه")
-                elif status in {"error", "failed", "timeout"}:
+                rows = (supabase.table("generation_jobs").select("id,status,result,error,updated_at")
+                        .eq("id", job_id).eq("user_id", current_user_id()).limit(1).execute().data or [])
+                if not rows:
+                    raise RuntimeError("کار پیدا نشد یا متعلق به این حساب نیست.")
+                row = rows[0]
+                status = str(row.get("status") or "queued")
+                st.session_state["vd_agnes_video_status"] = status
+                if status == "completed":
+                    result = row.get("result") or {}
+                    url = result.get("video_url") or result.get("url")
+                    if url:
+                        st.session_state["vd_agnes_video_url"] = url
+                        st.success("ویدئو آماده شد.")
+                    else:
+                        st.warning("کار تکمیل شده اما لینک ویدئو ثبت نشده است.")
+                elif status == "failed":
                     release_daily_video_slot()
-                    detail = movie.get("message") or movie.get("error") or result.get("message") or status
-                    st.error(f"رندر ناموفق بود: {detail}")
+                    st.error(f"پردازش ناموفق بود: {row.get('error') or 'خطای نامشخص'}")
                 else:
-                    st.info(f"ویدئو هنوز در حال آماده‌سازی است: {status}")
+                    st.info(f"کار در صف یا در حال پردازش است: {status}")
             except Exception as exc:
-                show_error("بررسی وضعیت ویدئو ناموفق بود", exc)
-        saved_url = st.session_state.get("vd_j2v_video_url")
-        if saved_url:
-            st.video(saved_url)
-            st.markdown(f"[دریافت فایل MP4]({saved_url})")
-        elif st.session_state.get("vd_j2v_last_status") not in {"done", "completed", "success", "finished", "error", "failed", "timeout"}:
-            st.caption("پس از پایان رندر، دوباره دکمه بررسی وضعیت را بزن.")
+                show_error("بررسی وضعیت کار ناموفق بود", exc)
+        saved = st.session_state.get("vd_agnes_video_url")
+        if saved:
+            st.video(saved)
+            st.markdown(f"[دریافت ویدئو]({saved})")
+
 
 
 def render_create_workspace() -> None:
@@ -7294,6 +7250,28 @@ def render_chat_workspace() -> None:
         send = st.form_submit_button("ارسال پیام  ➤", use_container_width=True, type="primary")
     uploaded, extra_text = render_file_panel()
     render_voice_panel()
+    with st.expander("🎙️ ویس‌چت ور دست · مکالمه صوتی", expanded=False):
+        st.caption("نسخه فعلی نوبتی است: ضبط صدا، تبدیل گفتار به متن با موتور گفتار متصل، پاسخ هوش مصنوعی و پخش صوتی پاسخ.")
+        voice_audio = st.audio_input("برای ارسال پیام صوتی ضبط کن", key="vd_live_voice_input")
+        if voice_audio and st.button("ارسال پیام صوتی و دریافت پاسخ", type="primary", key="vd_voice_chat_send", use_container_width=True):
+            try:
+                with st.spinner("در حال شنیدن پیام..."):
+                    voice_text = transcribe_audio(voice_audio, translate_to_english=False)
+                if not voice_text.strip():
+                    st.warning("گفتار قابل تشخیصی دریافت نشد؛ دوباره ضبط کن.")
+                else:
+                    st.markdown("**متن تشخیص‌داده‌شده:**")
+                    st.info(voice_text)
+                    handle_user_prompt(voice_text)
+                    # The answer is stored by handle_user_prompt; retrieve the latest assistant turn.
+                    latest_answer = next((m.get("content", "") for m in reversed(st.session_state.messages) if m.get("role") == "assistant"), "")
+                    if latest_answer:
+                        with st.spinner("در حال آماده‌سازی پاسخ صوتی..."):
+                            spoken = make_tts(latest_answer, "فارسی")
+                        st.markdown("**پاسخ صوتی ور دست:**")
+                        st.audio(spoken.getvalue(), format="audio/mp3")
+            except Exception as voice_exc:
+                show_error("ویس‌چت انجام نشد", voice_exc)
     if send:
         if not prompt.strip():
             st.warning("اول متن پیامت را بنویس.")
@@ -7912,6 +7890,80 @@ def render_vardast_world() -> None:
 
 
 # ============================================================
+# 20.9 OWNER CONSOLE + SECTION STAFF
+# ============================================================
+def is_vardast_owner() -> bool:
+    return current_email().strip().lower() == VARDAST_OWNER_EMAIL
+
+
+def is_vardast_admin() -> bool:
+    return current_email().strip().lower() in VARDAST_ADMIN_EMAILS
+
+
+def render_owner_console() -> None:
+    if not is_vardast_admin():
+        st.error("دسترسی به مدیریت مجاز نیست.")
+        return
+    st.markdown('<div class="vd-eyebrow">OWNER CONTROL CENTER</div><div class="vd-heading">مرکز مدیریت ور دست</div>', unsafe_allow_html=True)
+    st.caption("مدیریت نقش‌ها و دسترسی کارکنان بخش‌ها. فقط مالک اصلی می‌تواند نقش‌های مدیریتی را تغییر دهد.")
+    sections = ["چت و یاور", "استودیوی تصویر", "استودیوی ویدئو", "ویس‌چت", "پاورپوینت و اسناد", "آکادمی", "بازی‌ها", "گنجینه و اکسپلور", "ساخت وب و برنامه", "پشتیبانی"]
+    if is_vardast_owner():
+        with st.form("vd_staff_assign_form"):
+            staff_email = st.text_input("ایمیل حساب کارمند")
+            staff_section = st.selectbox("بخش", sections)
+            staff_role = st.selectbox("نقش", ["manager", "worker", "support", "viewer"], format_func=lambda x: {"manager":"مدیر بخش", "worker":"کارگر بخش", "support":"پشتیبان", "viewer":"فقط مشاهده"}[x])
+            staff_active = st.checkbox("دسترسی فعال باشد", value=True)
+            submitted = st.form_submit_button("ثبت دسترسی", use_container_width=True)
+        if submitted:
+            if "@" not in staff_email or len(staff_email) > 254:
+                st.warning("ایمیل معتبر وارد کن.")
+            else:
+                try:
+                    supabase.rpc("vardast_admin_upsert_staff", {"p_email":staff_email.strip().lower(), "p_section":staff_section, "p_role":staff_role, "p_active":staff_active}).execute()
+                    st.success("دسترسی ثبت شد.")
+                    st.rerun()
+                except Exception as exc:
+                    show_error("ثبت دسترسی ناموفق بود؛ ابتدا مهاجرت SQL نسخه جدید را اجرا کن", exc)
+    try:
+        result = supabase.rpc("vardast_admin_list_staff").execute()
+        rows = result.data or []
+        st.markdown("#### کارکنان و مدیران بخش‌ها")
+        if rows:
+            st.dataframe(rows, use_container_width=True, hide_index=True)
+        else:
+            st.info("هنوز نیرویی تعریف نشده است.")
+    except Exception as exc:
+        show_error("خواندن فهرست کارکنان ناموفق بود؛ SQL نسخه جدید لازم است", exc)
+    st.divider()
+    st.markdown("#### وضعیت سرویس‌ها")
+    checks = [
+        ("موتور هوش مصنوعی", bool(groq)),
+        ("Supabase", bool(supabase)),
+        ("Agnes Video API", bool(AGNES_API_KEY)),
+        ("تبدیل متن به گفتار", True),
+        ("تشخیص گفتار", bool(groq_audio)),
+    ]
+    for label, ok in checks:
+        st.write(("🟢 " if ok else "🟠 ") + label + (" · آماده" if ok else " · نیازمند تنظیم"))
+    st.caption("کلیدهای سرویس در این صفحه نمایش داده نمی‌شوند و باید فقط در Environment هاست نگهداری شوند.")
+
+
+def render_staff_workspace() -> None:
+    if not db_ready():
+        st.info("برای بررسی نقش کارکنان، اتصال پایگاه داده لازم است.")
+        return
+    try:
+        result = supabase.rpc("vardast_my_staff_roles").execute()
+        roles = result.data or []
+        if roles:
+            st.markdown("#### دسترسی‌های سازمانی حساب شما")
+            for item in roles:
+                st.write(f"• {item.get('section','بخش')} — {item.get('role','نقش')}")
+    except Exception:
+        pass
+
+
+# ============================================================
 # 21. MAIN
 # ============================================================
 
@@ -7956,6 +8008,10 @@ def main() -> None:
         st.markdown('<div class="vd-eyebrow">LEARNING SPACE</div><div class="vd-heading">آکادمی ور دست</div>',unsafe_allow_html=True)
         render_academy_page(); return
     if tab=="تنظیمات":
+        if is_vardast_admin():
+            render_owner_console()
+        else:
+            render_staff_workspace()
         render_app_settings()
         render_profile_and_memory_settings()
         render_account_security()
