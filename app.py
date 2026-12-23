@@ -323,8 +323,8 @@ background:linear-gradient(145deg,rgba(30,47,76,.96),rgba(17,29,49,.97));box-sha
  border-radius:999px;padding:3px 7px;background:rgba(205,151,57,.09);white-space:nowrap}
 .vd-sidebar-user{display:flex;align-items:center;gap:8px;padding:9px 11px;margin-bottom:12px;border-radius:12px 18px 12px 16px;background:rgba(255,255,255,.045);font-size:.74rem;color:#c9d6e9;overflow-wrap:anywhere}
 .vd-online-dot{width:7px;height:7px;border-radius:50%;background:#54d7a1;box-shadow:0 0 9px rgba(84,215,161,.7);flex:0 0 7px}.vd-side-label{font-size:.68rem;color:#8298b9;letter-spacing:.08em;margin:8px 4px}
-div[data-testid="stSidebar"] .stButton>button{justify-content:flex-start;text-align:right;border-radius:13px 18px 12px 17px!important;min-height:2.75rem!important;font-size:.84rem!important;font-weight:700!important;background:linear-gradient(145deg,rgba(43,70,111,.88),rgba(27,47,77,.94))!important;border:1px solid rgba(145,177,225,.25)!important;color:#e3edff!important;box-shadow:0 4px 12px rgba(0,0,0,.15),inset 0 1px rgba(255,255,255,.07)!important}
-div[data-testid="stSidebar"] .stButton>button[kind="primary"]{background:linear-gradient(110deg,rgba(53,99,164,.75),rgba(42,72,118,.72))!important;border-color:rgba(136,183,247,.25)!important}
+div[data-testid="stSidebar"] .stButton>button{justify-content:flex-start;text-align:right;border-radius:16px!important;min-height:2.85rem!important;font-size:.86rem!important;font-weight:700!important;background:linear-gradient(145deg,rgba(43,70,111,.90),rgba(27,47,77,.96))!important;border:1px solid rgba(145,177,225,.28)!important;color:#e3edff!important;box-shadow:0 5px 16px rgba(0,0,0,.18),inset 0 1px rgba(255,255,255,.09)!important;backdrop-filter:blur(14px)!important;transition:all .18s ease!important}
+div[data-testid="stSidebar"] .stButton>button[kind="primary"]{background:linear-gradient(110deg,rgba(57,105,171,.88),rgba(35,65,108,.88))!important;border-color:rgba(166,199,245,.42)!important;box-shadow:0 0 0 1px rgba(255,255,255,.035),0 7px 20px rgba(0,0,0,.22)!important}
 .vd-auth-shell{text-align:center;padding:22px 14px 18px;margin:0 auto 15px;max-width:560px;border-radius:34px 18px 30px 16px;background:radial-gradient(circle at 50% 0,rgba(77,139,220,.24),transparent 50%),linear-gradient(145deg,rgba(25,39,67,.94),rgba(15,25,43,.96));border:1px solid rgba(160,194,242,.18)}
 .vd-auth-orb{margin:0 auto 9px;display:grid;place-items:center;width:48px;height:48px;border-radius:18px 12px 18px 12px;background:linear-gradient(145deg,#5689d2,#274a80);font-size:1.4rem;box-shadow:0 8px 22px rgba(42,100,180,.3)}
 .vd-auth-kicker{font-size:.62rem;letter-spacing:.16em;color:#9fc6ff}.vd-auth-title{font-size:1.7rem;font-weight:850;color:#f4f8ff}.vd-auth-subtitle{font-size:.82rem;color:#c1d0e7;margin-top:3px}
@@ -2603,7 +2603,7 @@ def render_sidebar() -> None:
             ("⌂", "خانه", "خانه"), ("◌", "گفتگو", "چت"),
             ("🧠", "یاور", "یاور"), ("🌍", "جهان ور دست", "جهان"),
             ("✦", "ساختن", "ساختن"), ("▤", "گنجینه", "گنجینه"),
-            ("▧", "اکسپلور تصاویر", "اکسپلور تصاویر"), ("🎮", "جهان بازی‌ها", "جهان بازی‌ها"), ("◈", "بازی‌های داخلی", "بازی‌ها"), ("⌘", "آکادمی", "آکادمی"), ("⚙", "تنظیمات", "تنظیمات"),
+            ("▧", "اکسپلور تصاویر", "اکسپلور تصاویر"), ("🎮", "جهان بازی‌ها", "جهان بازی‌ها"), ("◈", "بازی‌های داخلی", "بازی‌ها"), ("⌘", "آکادمی", "آکادمی"), ("✧", "کارگاه بینش", "کارگاه بینش"), ("⚙", "تنظیمات", "تنظیمات"),
         ]
         for symbol, label, target in nav_items:
             active = st.session_state.get("vd_tab", "خانه") == target
@@ -4551,6 +4551,93 @@ def render_academy_report() -> None:
     st.download_button("⬇️ دریافت کارنامه", report_text, file_name="vardast_learning_report.txt", mime="text/plain", use_container_width=True)
 
 
+
+def _academy_svg_infographic(title: str, subtitle: str, bullets: list[str], keywords: list[str]) -> str:
+    'Build a crisp Persian RTL vector infographic with exact, non-hallucinated text.'
+    import html as _html
+    esc = _html.escape
+    lines = bullets[:6] or ["متن درس را مرور کن و نکته‌های اصلی را به خاطر بسپار."]
+    tags = keywords[:5]
+    h = 430 + len(lines) * 92
+    rows = []
+    y = 230
+    for i, line in enumerate(lines):
+        rows.append(f'<rect x="64" y="{y-42}" width="872" height="68" rx="18" fill="#ffffff" fill-opacity=".075" stroke="#d7b56d" stroke-opacity=".32"/><circle cx="895" cy="{y-8}" r="16" fill="#d7b56d"/><text x="895" y="{y-1}" text-anchor="middle" font-size="17" font-weight="bold" fill="#17283f">{i+1}</text><text x="860" y="{y}" text-anchor="end" font-size="23" fill="#f4f0e8">{esc(str(line)[:110])}</text>')
+        y += 92
+    tag_text = "  •  ".join(tags)
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="{h}" viewBox="0 0 1000 {h}"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#0a1a2c"/><stop offset="1" stop-color="#263f60"/></linearGradient><linearGradient id="gold" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#f3d89a"/><stop offset="1" stop-color="#bd8b45"/></linearGradient></defs><rect width="1000" height="{h}" rx="34" fill="url(#bg)"/><circle cx="80" cy="80" r="130" fill="#fff" opacity=".025"/><circle cx="940" cy="{h-20}" r="180" fill="#d9b66f" opacity=".045"/><rect x="64" y="54" width="872" height="8" rx="4" fill="url(#gold)"/><text x="900" y="125" text-anchor="end" font-family="Tahoma,Arial,sans-serif" font-size="38" font-weight="bold" fill="#f5d89d">{esc(title[:55])}</text><text x="900" y="170" text-anchor="end" font-family="Tahoma,Arial,sans-serif" font-size="20" fill="#c9d8e9">{esc(subtitle[:90])}</text>{''.join(rows)}<text x="900" y="{h-55}" text-anchor="end" font-family="Tahoma,Arial,sans-serif" font-size="17" fill="#e9c987">کلیدواژه‌ها: {esc(tag_text[:110])}</text><text x="70" y="{h-55}" text-anchor="start" font-family="Tahoma,Arial,sans-serif" font-size="14" fill="#aebfd3">VARDAST ACADEMY</text></svg>'''
+
+
+def render_academy_note_maker() -> None:
+    st.markdown("### جزوه‌ساز هوشمند")
+    st.caption("فایل صوتی کلاس یا متن درس را بده؛ متن استخراج می‌شود، نکته‌ها مرتب می‌شوند و یک اینفوگرافیک فارسی با نوشته‌های دقیق ساخته می‌شود.")
+    source_mode = st.radio("ورودی جزوه", ["فایل صوتی کلاس", "متن یا فایل متنی"], horizontal=True, key="vd_note_source_mode")
+    audio_file = None
+    lesson_text = ""
+    if source_mode == "فایل صوتی کلاس":
+        audio_file = st.file_uploader("بارگذاری صدای کلاس", type=["wav", "mp3", "m4a", "ogg", "webm"], key="vd_note_audio")
+        if audio_file:
+            st.audio(audio_file)
+    else:
+        lesson_text = st.text_area("متن درس یا جزوه", height=190, key="vd_note_text", placeholder="متن درس را اینجا قرار بده…")
+        txt_file = st.file_uploader("یا فایل TXT", type=["txt"], key="vd_note_txt")
+        if txt_file:
+            lesson_text = txt_file.getvalue().decode("utf-8", errors="replace")[:30000]
+    c1, c2 = st.columns(2)
+    with c1:
+        grade = st.selectbox("پایه", ["دهم", "یازدهم", "دوازدهم", "دانشگاهی", "آزاد"], key="vd_note_grade")
+    with c2:
+        subject = st.text_input("درس", key="vd_note_subject", placeholder="مثلاً جامعه‌شناسی")
+    if st.button("ساخت جزوه و تصویر آموزشی", type="primary", use_container_width=True, key="vd_note_make"):
+        try:
+            with st.spinner("۱ از ۳ · استخراج متن و آماده‌سازی درس…"):
+                if audio_file is not None:
+                    lesson_text = transcribe_audio(audio_file, translate_to_english=False)
+                    st.session_state["vd_note_transcript"] = lesson_text
+                if not lesson_text.strip():
+                    raise ValueError("ابتدا فایل صوتی یا متن درس را وارد کن.")
+            with st.spinner("۲ از ۳ · خلاصه‌سازی، دسته‌بندی و استخراج نکته‌ها…"):
+                prompt = f'''از متن زیر یک جزوه دقیق فارسی برای پایه {grade} و درس {subject or 'درس انتخابی'} بساز. فقط بر اساس متن منبع بنویس و چیزی را به‌عنوان واقعیت اضافه نکن. خروجی JSON معتبر با کلیدهای title, subtitle, summary, bullets (حداکثر 6 مورد کوتاه), keywords (حداکثر 5 مورد), questions (فهرست سه شیء، هر شیء دقیقاً دارای question و answer) بده. متن منبع:\n{lesson_text[:18000]}'''
+                raw = advanced_ai(prompt, 0.2, 2200)
+                match = re.search(r"\{.*\}", raw, flags=re.S)
+                if not match:
+                    raise ValueError("پاسخ جزوه‌ساز ساختار قابل پردازش نداشت؛ دوباره تلاش کن.")
+                data = json.loads(match.group(0))
+                data.setdefault("title", subject or "جزوه آموزشی")
+                data.setdefault("subtitle", f"پایه {grade} · جزوه ساخته‌شده از منبع شما")
+                data.setdefault("bullets", [])
+                data.setdefault("keywords", [])
+                data.setdefault("questions", [])
+                if not isinstance(data.get("bullets"), list): data["bullets"] = [str(data.get("bullets", ""))]
+                if not isinstance(data.get("keywords"), list): data["keywords"] = [str(data.get("keywords", ""))]
+                if not isinstance(data.get("questions"), list): data["questions"] = []
+                data["questions"] = [q for q in data["questions"] if isinstance(q, dict) and q.get("question")]
+                st.session_state["vd_note_result"] = data
+                st.session_state["vd_note_source"] = lesson_text
+            with st.spinner("۳ از ۳ · طراحی اینفوگرافیک فارسی…"):
+                svg = _academy_svg_infographic(str(data["title"]), str(data["subtitle"]), list(data["bullets"]), list(data["keywords"]))
+                st.session_state["vd_note_svg"] = svg
+            st.success("جزوه آماده شد؛ متن فارسی در تصویر به‌صورت واقعی و قابل‌خواندن قرار گرفته است.")
+        except Exception as exc:
+            show_error("ساخت جزوه ناموفق بود", exc)
+    data = st.session_state.get("vd_note_result")
+    if data:
+        st.markdown("#### خلاصه درس")
+        st.write(data.get("summary", ""))
+        for i, item in enumerate(data.get("bullets", [])[:6], 1):
+            st.markdown(f"**{i}.** {item}")
+        svg = st.session_state.get("vd_note_svg", "")
+        if svg:
+            components.html(svg, height=min(1100, 450 + len(data.get("bullets", []))*92), scrolling=True)
+            st.download_button("دریافت اینفوگرافیک فارسی (SVG)", svg.encode("utf-8"), file_name="vardast_darsname.svg", mime="image/svg+xml", use_container_width=True)
+        questions = data.get("questions", [])
+        if questions:
+            with st.expander("پرسش‌های مرور درس"):
+                for q in questions[:3]:
+                    st.markdown(f"**{q.get('question','')}**\n\n{q.get('answer','')}")
+        st.download_button("دریافت متن کامل جزوه", ("# "+str(data.get("title","جزوه"))+"\n\n"+str(data.get("summary",""))+"\n\n"+"\n".join("- "+str(x) for x in data.get("bullets",[]))).encode("utf-8"), file_name="vardast_jozveh.md", mime="text/markdown", use_container_width=True)
+
+
 def render_academy_page() -> None:
     st.markdown(
         """<div class="vd-academy-hero">
@@ -4576,7 +4663,7 @@ def render_academy_page() -> None:
     if st.session_state.get("academy_persist_error"):
 
         st.caption("ذخیره‌سازی ابری آکادمی هنوز آماده نیست؛ اطلاعات این نشست همچنان در دسترس است.")
-    tab1, tab2, tab3, tab4 = st.tabs(["👨‍🏫 معلم خصوصی", "🧠 فلش‌کارت", "📝 آزمون‌ساز", "📊 کارنامه"])
+    tab1, tab2, tab3, tab4, tab5 = st.tabs(["👨‍🏫 معلم خصوصی", "🧠 فلش‌کارت", "📝 آزمون‌ساز", "📊 کارنامه", "📚 جزوه‌ساز"])
     with tab1:
         render_tutor_workspace()
     with tab2:
@@ -4585,6 +4672,8 @@ def render_academy_page() -> None:
         render_academy_quiz()
     with tab4:
         render_academy_report()
+    with tab5:
+        render_academy_note_maker()
     st.markdown("---")
     st.markdown(f"<div class='small-muted' style='text-align:center'>⚡ {APP_NAME} · ساخته‌شده توسط {CREATOR}</div>", unsafe_allow_html=True)
 
@@ -6489,44 +6578,57 @@ def _game_model_order(prefer_reviewer: bool = False) -> list[str]:
     return list(dict.fromkeys(x for x in models if x))
 
 
-def _game_completion(prompt: str, system_prompt: str, max_tokens: int = 12000,
+def _game_completion(prompt: str, system_prompt: str, max_tokens: int = 4800,
                      prefer_reviewer: bool = False) -> tuple[str, str]:
-    # Call the dedicated game coding/review models with ordered fallbacks.
+    """Token-budget-aware game model call; adapts to strict TPM tiers instead of failing at 413."""
     client = get_ai_client("groq") if GROQ_API_KEY else None
     if client is None:
         client = get_ai_client(AI_PROVIDER) or _primary_ai_client or _secondary_ai_client
     if client is None:
         raise RuntimeError("موتور هوش مصنوعی بازی‌سازی در دسترس نیست؛ کلید API و اتصال سرویس را در Render بررسی کن.")
     last_error = None
-    for model in _game_model_order(prefer_reviewer):
-        try:
-            kwargs = {
-                "model": model,
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": prompt[:105000]},
-                ],
-                "temperature": 0.9 if model.startswith("qwen/qwen3.8") else 0.25,
-                "max_tokens": max_tokens,
-            }
-            if model.startswith("qwen/qwen3.8"):
-                kwargs["reasoning_effort"] = "high"
-            response = client.chat.completions.create(**kwargs)
-            usage = getattr(response, "usage", None)
-            if usage is not None:
-                in_count = int(getattr(usage, "prompt_tokens", 0) or 0)
-                out_count = int(getattr(usage, "completion_tokens", 0) or 0)
-                try:
-                    record_token_usage(int(getattr(usage, "total_tokens", 0) or in_count + out_count), in_count, out_count)
-                except Exception:
-                    pass
-            content = (response.choices[0].message.content or "").strip()
-            if not content:
-                raise RuntimeError("مدل پاسخ خالی برگرداند.")
-            return content, model
-        except Exception as exc:
-            last_error = exc
-    raise RuntimeError(f"مدل‌های بازی‌سازی پاسخ ندادند: {str(last_error)[:300]}")
+    model_order = _game_model_order(prefer_reviewer)
+    # A request must fit the 8k TPM organization tier with room for prompt + completion.
+    token_budgets = [min(int(max_tokens or 4800), cap) for cap in (4800, 3800, 3000)]
+    for model in model_order:
+        for budget in list(dict.fromkeys(token_budgets)):
+            # Keep source/context bounded. On a 413, the next attempt also halves the input.
+            prompt_limit = 22000 if budget >= 4500 else (15000 if budget >= 3500 else 10500)
+            compact_prompt = prompt[:prompt_limit]
+            try:
+                kwargs = {
+                    "model": model,
+                    "messages": [
+                        {"role": "system", "content": system_prompt[:4500]},
+                        {"role": "user", "content": compact_prompt},
+                    ],
+                    "temperature": 0.75 if model.startswith("qwen/qwen3.8") else 0.22,
+                    "max_tokens": budget,
+                }
+                if model.startswith("qwen/qwen3.8"):
+                    kwargs["reasoning_effort"] = "medium"
+                response = client.chat.completions.create(**kwargs)
+                usage = getattr(response, "usage", None)
+                if usage is not None:
+                    in_count = int(getattr(usage, "prompt_tokens", 0) or 0)
+                    out_count = int(getattr(usage, "completion_tokens", 0) or 0)
+                    try:
+                        record_token_usage(int(getattr(usage, "total_tokens", 0) or in_count + out_count), in_count, out_count)
+                    except Exception:
+                        pass
+                content = (response.choices[0].message.content or "").strip()
+                if not content:
+                    raise RuntimeError("مدل پاسخ خالی برگرداند.")
+                return content, model
+            except Exception as exc:
+                last_error = exc
+                msg = str(exc).lower()
+                if not any(k in msg for k in ("413", "request too large", "tokens per minute", "tpm", "rate_limit")):
+                    break
+    raise RuntimeError(
+        "محدودیت توکن لحظه‌ای موتور بازی‌سازی اجازه این درخواست را نداد. درخواست به‌صورت خودکار کوچک‌سازی شد؛ "
+        "لطفاً یک بار دیگر با ایده کوتاه‌تر امتحان کن. جزئیات: " + str(last_error)[:240]
+    )
 
 
 def _extract_html_document(raw: str) -> str:
@@ -6556,7 +6658,7 @@ def _validate_generated_game(html_source: str, genre: str) -> list[str]:
     h = raw.lower()
     issues: list[str] = []
     engine = _game_engine_for_genre(genre)
-    minimum = 10500 if engine == "three" else 6500
+    minimum = 6500 if engine == "three" else 4200
     if len(raw) < minimum:
         issues.append(f"کد بازی کوتاه است (حداقل {minimum} نویسه برای این سبک لازم است)")
     if "<!doctype html" not in h or "<html" not in h or "</html>" not in h:
@@ -6664,7 +6766,7 @@ IMPORTANT: If complexity is "ساده و مناسب شروع", simplify the numb
     return _game_completion(
         prompt,
         "You are a senior game director and technical designer. Write an implementation-ready game blueprint, no code, no filler.",
-        max_tokens=2600,
+        max_tokens=900,
         prefer_reviewer=True,
     )
 
@@ -6673,9 +6775,9 @@ def _review_game_source(html_source: str, genre: str, blueprint: str) -> tuple[s
     prompt = f'''Independently audit this browser game as a strict QA engineer. Check: does the requested engine initialize correctly, is there a real game loop, can the player actually play, are controls wired, do collisions/scoring/progression work, are start/restart and win/lose states connected, is mobile input supported, is resizing safe, are runtime errors surfaced, are there missing identifiers or placeholders, and is the output a complete single HTML file?
 Genre: {genre}
 Design blueprint:
-{blueprint[:9000]}
+{blueprint[:1800]}
 Game source (audit this exact code):
-{html_source[:68000]}
+{html_source[:18000]}
 
 Output exactly one of these formats:
 PASS
@@ -6687,7 +6789,7 @@ Only say PASS if there are no critical execution/gameplay defects. Do not praise
     return _game_completion(
         prompt,
         "You are an independent senior QA reviewer. Be strict. Never approve broken or incomplete code. Output only PASS or REPAIR with concise critical issues.",
-        max_tokens=1800,
+        max_tokens=650,
         prefer_reviewer=True,
     )
 
@@ -6706,7 +6808,7 @@ def render_game_studio() -> None:
         game_name = st.text_input("نام بازی", key="game_studio_name", placeholder="مثلاً Vardast: Neon Odyssey")
         genre = st.selectbox(
             "سبک بازی",
-            ["سه‌بعدی مسابقه ماشین سایبرپانک", "سه‌بعدی دفاع اول‌شخص ربات‌ها", "سه‌بعدی ماجراجویی جهان‌باز", "سه‌بعدی ماجراجویی فانتزی", "سکوبازی دوبعدی", "ماجراجویی دوبعدی", "معمایی", "آموزشی و پرسش‌وپاسخ", "واکنشی و امتیازی", "کارت و حافظه", "سفارشی"],
+            ["سه‌بعدی مسابقه ماشین سایبرپانک", "سه‌بعدی دفاع اول‌شخص ربات‌ها", "سه‌بعدی ماجراجویی جهان‌باز", "سه‌بعدی ماجراجویی فانتزی", "سه‌بعدی شهرسازی", "سه‌بعدی معمایی", "سه‌بعدی اکتشاف فضایی", "سکوبازی دوبعدی", "ماجراجویی دوبعدی", "دفاع از پایگاه", "مدیریت و شهرسازی دوبعدی", "ریتم و موسیقی", "ورزشی و مهارتی", "معمایی", "آموزشی و پرسش‌وپاسخ", "واکنشی و امتیازی", "کارت و حافظه", "سفارشی"],
             key="game_studio_genre",
         )
     with c2:
@@ -6733,10 +6835,10 @@ def render_game_studio() -> None:
                     blueprint, design_model = _design_game_blueprint(game_name, genre, difficulty, visual_style, mechanics.strip(), engine)
                 if engine == "three":
                     engine_rules = '''Use Three.js via a direct ES module import from https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js (no import map), with automatic fallback to https://unpkg.com/three@0.160.1/build/three.module.js if the first CDN fails. Create a real WebGLRenderer, Scene, PerspectiveCamera, lights, materials, shadows, fog, procedural environment, particles and a smooth animation loop. Include a WebGL fallback panel if WebGL is unavailable. Use no external 3D assets; build a coherent original world with procedural geometry.'''
-                    min_code = 10500
+                    min_code = 6500
                 else:
                     engine_rules = '''Use Phaser 3.90.0 via https://cdn.jsdelivr.net/npm/phaser@3.90.0/dist/phaser.min.js and provide a second CDN fallback to https://unpkg.com/phaser@3.90.0/dist/phaser.min.js. Build real Phaser.Scene classes, physics/collisions, camera follow, input, touch controls, multiple stages and a real gameplay loop. If Phaser cannot load, show a clear fallback error panel; never silently display an empty canvas.'''
-                    min_code = 6500
+                    min_code = 4200
                 quality_rules = f'''ENGINE REQUIREMENTS:
 {engine_rules}
 
@@ -6744,7 +6846,7 @@ DESIGN BLUEPRINT:
 {blueprint}
 
 NON-NEGOTIABLE QUALITY BAR:
-- The game must be genuinely playable from title screen to a meaningful ending; implement all mechanics, not mockups.
+- The game must be genuinely playable from title screen to a meaningful ending; implement all mechanics, not mockups. Keep source compact and efficient; target 6,500-10,000 characters, never pad with filler.
 - Include at least 4 stages/areas or a clearly progressing campaign, readable HUD, pause, restart, instructions, sound toggle and result screen.
 - Rich art direction: layered backgrounds, lighting, particles, animated objects, polished typography and responsive HUD. The simple setting must keep this same visual quality.
 - Keyboard and mobile touch controls must both work; large touch buttons, pointer events and no accidental page scrolling.
@@ -6765,7 +6867,7 @@ USER IDEA: {mechanics or 'Use the blueprint and invent polished coherent details
 
 Return exactly one complete HTML document inside one ```html fence. No prose outside the code.'''
                 with st.spinner("مرحله ۲ از ۵ · تولید کد کامل بازی با موتور تخصصی…"):
-                    raw, coder_model = _generate_game_code(prompt, 15500 if engine == "three" else 12000)
+                    raw, coder_model = _generate_game_code(prompt, 4800)
                     game_html = _extract_html_document(raw)
                 if len(game_html) < min_code:
                     raise ValueError("پاسخ مدل ناقص یا کوتاه بود؛ برای جلوگیری از نمایش بازی خراب، خروجی رد شد.")
@@ -6778,17 +6880,17 @@ Return exactly one complete HTML document inside one ```html fence. No prose out
 GENRE: {genre}
 ENGINE: {'Three.js' if engine == 'three' else 'Phaser 3.90.0'}
 DESIGN BLUEPRINT:
-{blueprint}
+{blueprint[:1800]}
 STATIC CHECK FAILURES:
 {chr(10).join('- '+x for x in problems) if problems else 'None'}
 INDEPENDENT REVIEW FINDINGS:
 {review}
 Preserve all intended game features, fix every critical defect, keep the same premium art quality, and ensure the runtime readiness callback is called only after successful initialization.
 SOURCE:
-{game_html[:70000]}
+{game_html[:18000]}
 Return only one complete ```html document.'''
                     with st.spinner("مرحله ۴ از ۵ · اصلاح خودکار ایرادها و بازبینی دوباره…"):
-                        raw2, repair_model = _generate_game_code(repair_prompt, 15500 if engine == "three" else 12000)
+                        raw2, repair_model = _generate_game_code(repair_prompt, 4800)
                         repaired = _extract_html_document(raw2)
                         problems2 = _validate_generated_game(repaired, genre)
                         review2, reviewer2 = _review_game_source(repaired, genre, blueprint)
@@ -6895,6 +6997,31 @@ GAME_QUESTIONS["چیستان"].extend([
     ("سه کلید بیرون اتاق و یک لامپ داخل اتاق است؛ فقط یک بار اجازه ورود داری. چطور کلید درست را پیدا می‌کنی؟", ["با آزمون هر سه","با گرمای لامپ و روشن بودن آن","با حدس","ممکن نیست"], 1),
     ("اگر دیروز فردا بود، امروز جمعه می‌شد؛ امروز چه روزی است؟", ["شنبه","یکشنبه","دوشنبه","چهارشنبه"], 0),
 ])
+GAME_QUESTIONS["علوم و طبیعت"] = [
+    ("کدام گاز بیشترین سهم را در هوای زمین دارد؟", ["اکسیژن", "نیتروژن", "دی‌اکسیدکربن", "هیدروژن"], 1),
+    ("گیاهان برای فتوسنتز به کدام منبع انرژی نیاز دارند؟", ["نور خورشید", "صدا", "باد", "مغناطیس"], 0),
+    ("کدام اندام بدن خون را پمپاژ می‌کند؟", ["ریه", "معده", "قلب", "کبد"], 2),
+    ("واحد اندازه‌گیری نیرو چیست؟", ["ژول", "نیوتن", "وات", "ولت"], 1),
+]
+GAME_QUESTIONS["ریاضی و منطق"] = [
+    ("حاصل ۱۲ × ۸ چند است؟", ["۸۶", "۹۶", "۱۰۶", "۱۱۲"], 1),
+    ("دنباله ۲، ۶، ۱۸، ۵۴ با چه عددی ادامه می‌یابد؟", ["۱۰۸", "۱۲۶", "۱۶۲", "۲۱۶"], 2),
+    ("مجموع زاویه‌های داخلی مثلث چند درجه است؟", ["۹۰", "۱۸۰", "۲۷۰", "۳۶۰"], 1),
+    ("اگر x+7=19 باشد، x چند است؟", ["۱۰", "۱۱", "۱۲", "۱۳"], 2),
+]
+GAME_QUESTIONS["ادبیات فارسی"] = [
+    ("سراینده شاهنامه کیست؟", ["سعدی", "فردوسی", "حافظ", "نظامی"], 1),
+    ("غزل بیشتر با کدام موضوع شناخته می‌شود؟", ["بیان عاطفه و اندیشه", "گزارش آزمایش", "قانون‌نویسی", "نقشه‌کشی"], 0),
+    ("متضاد واژه «فروتن» چیست؟", ["متواضع", "خودبین", "آرام", "مهربان"], 1),
+    ("بوستان و گلستان اثر کدام شاعرند؟", ["مولوی", "سعدی", "خیام", "عطار"], 1),
+]
+GAME_QUESTIONS["برنامه‌نویسی"] = [
+    ("در پایتون برای تعریف تابع از کدام واژه استفاده می‌شود؟", ["func", "def", "function", "let"], 1),
+    ("نوع داده True و False چیست؟", ["String", "Integer", "Boolean", "List"], 2),
+    ("برای تکرار روی اعضای یک لیست معمولاً از چه ساختاری استفاده می‌شود؟", ["for", "class", "import", "return"], 0),
+    ("HTML عمدتاً چه نقشی دارد؟", ["ساختار صفحه", "پایگاه داده", "پردازش تصویر", "مدیریت شبکه"], 0),
+]
+
 WORD_PUZZLES = [("ر ا ی ا ن ه", "رایانه"), ("ک ت ا ب", "کتاب"), ("م ا د ر", "مادر"), ("د ر خ ت", "درخت")]
 def _record_game_score(game_name: str, score: int, details: str = "") -> None:
     if not db_ready():
@@ -7073,6 +7200,10 @@ GAME_DEFINITIONS = {
     "چالش درست یا نادرست": "آزمون سرعت و دقت در گزاره‌های علمی و عمومی.",
     "چالش واژه‌ها": "واژگان و مترادف‌ها در چند مرحله.",
     "ماجراجویی دوبعدی · جمع‌آوری انرژی": "بازی سکوبازی دوبعدی با کنترل لمسی و جمع‌آوری انرژی.",
+    "چالش علوم و طبیعت": "آزمون مرحله‌ای درباره علوم، بدن، فیزیک و محیط زیست.",
+    "چالش ریاضی و منطق": "معماهای عددی، الگوها و مسئله‌های منطقی.",
+    "چالش ادبیات فارسی": "دانش ادبیات، واژگان و بزرگان زبان فارسی.",
+    "چالش برنامه‌نویسی": "مینی‌چالش مفاهیم پایه کدنویسی و الگوریتم.",
 }
 
 
@@ -7139,7 +7270,7 @@ def _render_arcade_leaderboard() -> None:
 def render_games_arcade() -> None:
     # Three original offline-first arcade games; no remote engine/CDN is needed.
     st.markdown('<div class="vd-eyebrow">VARDAST ORIGINAL ARCADE</div><div class="vd-heading">جهان بازی‌های اختصاصی ور دست</div>', unsafe_allow_html=True)
-    st.caption("۱۲ بازی داخلی در چند سبک؛ سه بازی آرکید تازه بدون CDN، سه کمپین داستانی، پنج چالش دانشی و یک سکوبازی دوبعدی.")
+    st.caption("۱۶ بازی داخلی؛ سه آرکید بدون CDN، سه کمپین داستانی، ۹ چالش دانشی و یک سکوبازی دوبعدی.")
     game = st.selectbox("انتخاب بازی", list(GAME_DEFINITIONS), key="vd_game_name")
     st.caption(GAME_DEFINITIONS[game])
     premium_map = {
@@ -7150,6 +7281,8 @@ def render_games_arcade() -> None:
     quiz_map = {
         "چالش دانش عمومی": "دانش عمومی", "چالش جغرافیا": "جغرافیا", "چالش چیستان": "چیستان",
         "چالش درست یا نادرست": "درست یا نادرست", "چالش واژه‌ها": "واژه مترادف",
+        "چالش علوم و طبیعت": "علوم و طبیعت", "چالش ریاضی و منطق": "ریاضی و منطق",
+        "چالش ادبیات فارسی": "ادبیات فارسی", "چالش برنامه‌نویسی": "برنامه‌نویسی",
     }
     if game in premium_map:
         state_key = "vd_arcade_campaign_" + hashlib.sha1(game.encode("utf-8")).hexdigest()[:10]
@@ -7468,32 +7601,31 @@ def render_json2video_studio() -> None:
         if not prompt.strip():
             st.warning("توصیف حرکت و صحنه را وارد کن.")
         else:
-            payload = {"model": AGNES_VIDEO_MODEL, "prompt": prompt.strip(), "mode": "img2video" if uploaded_image else "text", "seconds": str(clip_seconds), "size": "720P", "aspect_ratio": ratio.split()[1]}
+            payload = {"model": AGNES_VIDEO_MODEL, "prompt": prompt.strip(), "mode": "keyframe" if uploaded_image else "text", "seconds": str(clip_seconds), "size": "720P", "aspect_ratio": ratio.split()[1]}
             try:
                 if not db_ready():
-                    raise RuntimeError("برای سهمیه روزانه و بارگذاری امن عکس، اتصال Supabase لازم است.")
+                    raise RuntimeError("برای سهمیه‌بندی روزانه ساخت ویدئو، اتصال Supabase لازم است.")
                 reserve_daily_video_slot()
                 if uploaded_image:
                     raw = uploaded_image.getvalue()
                     if not raw or len(raw) > 15 * 1024 * 1024:
                         raise ValueError("عکس خالی است یا حجم آن بیشتر از ۱۵ مگابایت است.")
-                    ext = {"image/png":"png", "image/jpeg":"jpg", "image/webp":"webp"}.get(uploaded_image.type, "jpg")
-                    object_path = f"video-inputs/{current_user_id()}/{uuid.uuid4().hex}.{ext}"
-                    storage = supabase.storage.from_(USER_LIBRARY_BUCKET)
-                    storage.upload(object_path, raw, file_options={"content-type": uploaded_image.type or "image/jpeg", "upsert":"false"})
-                    signed = storage.create_signed_url(object_path, 3600)
-                    if isinstance(signed, dict):
-                        signed_url = signed.get("signedURL") or signed.get("signed_url") or signed.get("signedUrl")
-                    else:
-                        signed_url = str(signed or "")
-                    if not signed_url:
-                        raise RuntimeError("لینک امن موقت عکس ساخته نشد؛ دسترسی bucket خصوصی را بررسی کن.")
-                    if signed_url.startswith("/"):
-                        signed_url = SUPABASE_URL.rstrip("/") + signed_url
-                    payload["first_frame"] = signed_url
+                    # Agnes accepts a base64/data URI first_frame. Compress locally to avoid
+                    # private-bucket signed-URL failures and keep the request reasonably small.
+                    try:
+                        from PIL import Image as _PILImage
+                        _im = _PILImage.open(io.BytesIO(raw)).convert("RGB")
+                        _im.thumbnail((1280, 1280))
+                        _buf = io.BytesIO()
+                        _im.save(_buf, format="JPEG", quality=86, optimize=True)
+                        _frame = base64.b64encode(_buf.getvalue()).decode("ascii")
+                    except Exception as image_exc:
+                        raise ValueError(f"تصویر ورودی قابل پردازش نیست: {str(image_exc)[:180]}") from image_exc
+                    payload["first_frame"] = "data:image/jpeg;base64," + _frame
                 headers = {"Authorization": f"Bearer {AGNES_API_KEY}", "Content-Type":"application/json"}
                 response = HTTP.post(f"{AGNES_API_BASE}/v1/videos", headers=headers, json=payload, timeout=(15, 90))
-                response.raise_for_status()
+                if response.status_code >= 400:
+                    raise RuntimeError(f"موتور ویدئو HTTP {response.status_code}: {response.text[:500]}")
                 data = response.json()
                 video_id = data.get("video_id") or data.get("task_id") or data.get("id")
                 if not video_id:
@@ -7520,7 +7652,7 @@ def render_json2video_studio() -> None:
                 result = response.json()
                 status = str(result.get("status") or "processing").lower()
                 if status in {"completed", "complete", "success", "done"}:
-                    url = result.get("video_url") or result.get("url")
+                    url = result.get("url") or result.get("video_url") or (result.get("data", {}) or {}).get("url")
                     if not url:
                         raise RuntimeError("وضعیت تکمیل شد اما لینک ویدئو در پاسخ وجود ندارد.")
                     st.session_state["vd_agnes_video_status"] = "completed"
@@ -8206,6 +8338,40 @@ def render_ai_service_center() -> None:
     st.info("برچسب FREE در تصویر، تضمین رایگان‌بودن API یا سرویس‌ها نیست. ور دست فقط قابلیت‌هایی را فعال نشان می‌دهد که در همین برنامه یا تنظیمات سرور واقعاً موجودند؛ کلیدهای API را داخل چت وارد نکن.")
 
 
+
+def render_insight_workshop() -> None:
+    st.markdown('<div class="vd-eyebrow">VARDAST INSIGHT WORKSHOP</div><div class="vd-heading">کارگاه بینش</div>', unsafe_allow_html=True)
+    st.caption("سه ابزار برای تبدیل ایده‌های مبهم به تصمیم و برنامه عملی؛ خروجی‌ها بر اساس اطلاعاتی است که خودت وارد می‌کنی.")
+    t1, t2, t3 = st.tabs(["نقشه‌راه‌ساز", "مقایسه‌گر تصمیم", "شبیه‌ساز سناریو"])
+    with t1:
+        goal = st.text_area("هدفی که می‌خواهی به آن برسی", key="vd_insight_goal", height=100, placeholder="مثلاً ساخت یک اپلیکیشن آموزشی")
+        horizon = st.selectbox("بازه زمانی", ["یک هفته", "یک ماه", "سه ماه", "شش ماه"], key="vd_insight_horizon")
+        if st.button("ساخت نقشه‌راه", key="vd_insight_roadmap", type="primary"):
+            if goal.strip():
+                with st.spinner("در حال طراحی مسیر مرحله‌ای…"):
+                    st.session_state["vd_insight_roadmap_result"] = advanced_ai(f"برای هدف زیر یک نقشه راه اجرایی {horizon} بساز. مراحل، خروجی قابل سنجش، زمان تقریبی، پیش‌نیازها و ریسک‌های معمول را جدا کن. فرض‌ها را مشخص کن و کار را به قدم‌های کوچک تقسیم کن. هدف: {goal[:3500]}", 0.25, 2200)
+            else: st.warning("هدفت را بنویس.")
+        if st.session_state.get("vd_insight_roadmap_result"): st.markdown(st.session_state["vd_insight_roadmap_result"])
+    with t2:
+        decision = st.text_input("چه تصمیمی باید بگیری؟", key="vd_insight_decision")
+        options = st.text_area("گزینه‌ها و محدودیت‌ها", key="vd_insight_options", height=120, placeholder="گزینه اول…\nگزینه دوم…\nبودجه، زمان و محدودیت‌ها…")
+        if st.button("تحلیل منصفانه گزینه‌ها", key="vd_insight_compare", type="primary"):
+            if decision.strip() and options.strip():
+                with st.spinner("در حال مقایسه معیارها و پیامدها…"):
+                    st.session_state["vd_insight_compare_result"] = advanced_ai(f"تصمیم: {decision}\nگزینه‌ها و محدودیت‌ها: {options}\nیک مقایسه بی‌طرفانه بساز: معیارها، مزایا، هزینه‌ها، ریسک‌ها، اطلاعات نامعلوم، پرسش‌هایی که باید بررسی شوند و جمع‌بندی مشروط. بدون ادعای قطعیت.", 0.2, 2200)
+            else: st.warning("تصمیم و دست‌کم دو گزینه را وارد کن.")
+        if st.session_state.get("vd_insight_compare_result"): st.markdown(st.session_state["vd_insight_compare_result"])
+    with t3:
+        scenario = st.text_area("سناریو یا ایده‌ای که می‌خواهی بررسی کنی", key="vd_insight_scenario", height=110)
+        variable = st.text_input("چه چیزی ممکن است تغییر کند؟", key="vd_insight_variable", placeholder="مثلاً زمان، بودجه یا تعداد کاربران")
+        if st.button("بررسی سناریوها", key="vd_insight_simulate", type="primary"):
+            if scenario.strip():
+                with st.spinner("در حال ساخت سناریوهای ممکن…"):
+                    st.session_state["vd_insight_scenario_result"] = advanced_ai(f"سناریو: {scenario}\nمتغیر تغییر: {variable or 'شرایط اصلی'}\nسه حالت خوش‌بینانه، واقع‌بینانه و محتاطانه را به‌صورت کیفی بررسی کن. برای هرکدام محرک‌ها، نشانه‌های هشدار، پیامدها و اقدام کم‌ریسک پیشنهاد بده. پیش‌بینی قطعی یا عدد ساختگی نده.", 0.25, 2200)
+            else: st.warning("سناریو را توضیح بده.")
+        if st.session_state.get("vd_insight_scenario_result"): st.markdown(st.session_state["vd_insight_scenario_result"])
+
+
 def render_yavar_workspace() -> None:
     st.markdown('<div class="vd-eyebrow">VARDAST PERSONAL AI</div><div class="vd-heading">🧠 یاور؛ دستیار شخصی تو</div>', unsafe_allow_html=True)
     st.markdown('<div class="vd-arcade-banner"><b>از آشفتگی تا نتیجه</b><span>برگه، تصویر، فایل یا هدف خود را بده؛ یاور برای فهمیدن، مرتب‌سازی و تبدیل آن به خروجی کمک می‌کند.</span></div>', unsafe_allow_html=True)
@@ -8369,6 +8535,8 @@ def main() -> None:
         render_game_community_page(); return
     if tab=="بازی‌ها":
         render_games_arcade(); return
+    if tab=="کارگاه بینش":
+        render_insight_workshop(); return
     if tab=="آکادمی":
 
         st.markdown('<div class="vd-eyebrow">LEARNING SPACE</div><div class="vd-heading">آکادمی ور دست</div>',unsafe_allow_html=True)
