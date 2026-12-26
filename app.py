@@ -6621,54 +6621,42 @@ def _validate_generated_game(html_source: str, genre: str) -> list[str]:
 
 
 def _generate_game_code(prompt: str, max_tokens: int = 14500) -> tuple[str, str]:
-    """Use a dedicated coding model on Groq, with configured-provider fallback."""
+    """TPM-aware game generation with a compact prompt and retry."""
     direct_groq = get_ai_client("groq") if GROQ_API_KEY else None
-    if direct_groq is not None:
-        client = direct_groq
-        models = [GAME_CODE_PRIMARY_MODEL, GAME_CODE_FALLBACK_MODEL, GROQ_MODEL]
-    else:
-        client = _primary_ai_client or _secondary_ai_client
-        models = [AI_MODEL]
+    client = direct_groq or _primary_ai_client or _secondary_ai_client
+    models = [GAME_CODE_PRIMARY_MODEL, GAME_CODE_FALLBACK_MODEL, GROQ_MODEL] if direct_groq else [AI_MODEL]
     if client is None:
-        raise RuntimeError("موتور تولید کد در دسترس نیست؛ کلید Groq یا سرویس اصلی هوش مصنوعی را در Render بررسی کن.")
-    # Remove duplicates while preserving priority.
+        raise RuntimeError("موتور تولید کد در دسترس نیست؛ کلید API را بررسی کن.")
     models = list(dict.fromkeys(m for m in models if m))
+    compact = (prompt or "")[:9000]
+    budget = min(max(int(max_tokens or 0), 1800), 4200)
     last_error = None
     for model in models:
-        try:
-            kwargs = {
-                "model": model,
-                "messages": [
-                    {"role": "system", "content": (
-                        "You are a senior Three.js game engineer and strict code generator. "
-                        "Return one complete, self-contained index.html only. Never return a toy demo, "
-                        "static mockup, pseudocode, TODO, placeholder, or omitted sections. "
-                        "Implement all requested mechanics and verify internal consistency before answering."
-                    )},
-                    {"role": "user", "content": prompt[:90000]},
-                ],
-                "temperature": 1.0 if model.startswith("qwen/qwen3.8") else 0.35,
-                "max_tokens": max_tokens,
-            }
-            if model.startswith("qwen/qwen3.8"):
-                kwargs["reasoning_effort"] = "high"
-            response = client.chat.completions.create(**kwargs)
-            usage = getattr(response, "usage", None)
-            if usage is not None:
-                input_count = int(getattr(usage, "prompt_tokens", 0) or 0)
-                output_count = int(getattr(usage, "completion_tokens", 0) or 0)
-                try:
-                    record_token_usage(int(getattr(usage, "total_tokens", 0) or input_count + output_count), input_count, output_count)
-                except Exception:
-                    pass
-            content = (response.choices[0].message.content or "").strip()
-            if not content:
-                raise RuntimeError("مدل پاسخ خالی برگرداند.")
-            return content, model
-        except Exception as exc:
-            last_error = exc
-            continue
-    raise RuntimeError(f"مدل‌های تخصصی تولید بازی پاسخ ندادند: {str(last_error)[:260]}")
+        for attempt in range(2):
+            try:
+                cap = budget if attempt == 0 else min(2800, budget)
+                args = {"model": model, "messages": [
+                    {"role":"system","content":"Senior HTML5 game engineer. Return one complete playable HTML file only. No mockups, placeholders, TODOs or omitted sections. Prioritize working mechanics and responsive controls."},
+                    {"role":"user","content":compact}],
+                    "temperature":0.75 if model.startswith("qwen/") else 0.25,
+                    "max_tokens":cap}
+                if model.startswith("qwen/"):
+                    args["reasoning_effort"]="high"
+                response=client.chat.completions.create(**args)
+                usage=getattr(response,"usage",None)
+                if usage:
+                    ip=int(getattr(usage,"prompt_tokens",0) or 0); op=int(getattr(usage,"completion_tokens",0) or 0)
+                    try: record_token_usage(int(getattr(usage,"total_tokens",0) or ip+op),ip,op)
+                    except Exception: pass
+                answer=(response.choices[0].message.content or "").strip()
+                if not answer: raise RuntimeError("مدل پاسخ خالی برگرداند.")
+                return answer,model
+            except Exception as exc:
+                last_error=exc
+                if any(k in str(exc).lower() for k in ("413","tokens per minute","request too large","rate_limit")):
+                    compact=compact[:6000]; budget=min(budget,2600); continue
+                break
+    raise RuntimeError(f"مدل‌های بازی‌سازی پاسخ ندادند؛ درخواست کوچک‌سازی شد: {str(last_error)[:220]}")
 
 
 def render_game_studio() -> None:
@@ -6751,7 +6739,7 @@ Return exactly one complete HTML document in one ```html code fence. The first n
 """
             try:
                 with st.spinner("در حال طراحی جهان بازی، تولید کد کامل و کنترل کیفیت..."):
-                    raw, model_used = _generate_game_code(prompt, 14500 if is_3d_game else 9000)
+                    raw, model_used = _generate_game_code(prompt, 4200 if is_3d_game else 3200)
                     game_html = _extract_html_document(raw)
                     problems = _validate_generated_game(game_html, genre) if is_3d_game else ([] if "</html>" in game_html.lower() else ["سند HTML کامل نیست"])
                     if problems:
@@ -6761,7 +6749,7 @@ Repair and complete the entire game. Do not explain. Return a full replacement i
 PREVIOUS SOURCE:
 {game_html[:65000]}
 Return only one complete ```html code block."""
-                        raw2, repair_model = _generate_game_code(repair_prompt, 14500 if is_3d_game else 9000)
+                        raw2, repair_model = _generate_game_code(repair_prompt[:9000], 2800 if is_3d_game else 2200)
                         repaired = _extract_html_document(raw2)
                         problems2 = _validate_generated_game(repaired, genre) if is_3d_game else ([] if "</html>" in repaired.lower() else ["سند HTML کامل نیست"])
                         if not problems2:
@@ -7026,69 +7014,47 @@ draw();requestAnimationFrame(tick)}reset();tick();})();
     components.html(game_html, height=490, scrolling=False)
 
 
+
 def render_games_arcade() -> None:
-    # Three cinematic 3D adventures with first-person and third-person cameras.
-    st.markdown('<div class="vd-eyebrow">VARDAST ORIGINAL WORLDS</div><div class="vd-heading">سه جهان ماجراجویی ور دست</div>', unsafe_allow_html=True)
-    st.caption("سه جهان سه‌بعدی سینمایی با نورپردازی پویا، محیط اختصاصی، کنترل لمسی و دوربین اول‌شخص/سوم‌شخص.")
-    game = st.selectbox("انتخاب جهان", list(GAME_DEFINITIONS), key="vd_game_name")
-    st.caption(GAME_DEFINITIONS[game])
-    game_config = {
-        "Hollow Wake 2.0": {"subtitle":"THE LAST LIGHTHOUSE", "accent":"#7be0e5", "sky1":"#061827", "sky2":"#153b54", "ground":"#102d3b", "glow":"#b6f7ee", "item":"✦", "goal":"روشن‌کردن فانوس دریایی", "story":"کشتی در دریای مه‌آلود گم شده؛ نورهای پراکنده را پیدا کن و مسیر فانوس را فعال کن.", "kind":"sea"},
-        "The Shadow of the Czar": {"subtitle":"THE FROSTBOUND PALACE", "accent":"#e5c17a", "sky1":"#101728", "sky2":"#39465d", "ground":"#29384b", "glow":"#ffe3a2", "item":"◇", "goal":"یافتن سه مُهر سلطنتی", "story":"در قصر برفی، سرنخ‌ها را پیدا کن، از سایه‌های نگهبان دور بمان و دروازه خروج را باز کن.", "kind":"snow"},
-        "不问凡尘 (Bu Wen Fan Chen)": {"subtitle":"JADE MOUNTAIN CHRONICLES", "accent":"#b9a3ff", "sky1":"#17152f", "sky2":"#4b477b", "ground":"#302b58", "glow":"#d8c8ff", "item":"❀", "goal":"جمع‌آوری مهرهای یشم", "story":"از پل‌های معلق و باغ‌های آسمانی بگذر؛ مهرهای یشم را پیدا کن تا دروازه آسمان گشوده شود.", "kind":"jade"},
-    }[game]
-    cfg = json.dumps(game_config, ensure_ascii=False)
-    game_html = r'''<!doctype html><html lang="fa"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><style>
-*{box-sizing:border-box}html,body{margin:0;padding:0;background:transparent;color:#eef5ff;font-family:Tahoma,Arial,sans-serif}.shell{border:1px solid #ffffff24;border-radius:22px;overflow:hidden;background:linear-gradient(145deg,#071321,#13243b);box-shadow:0 20px 60px #0009}.top{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 15px;background:#071321dd;border-bottom:1px solid #ffffff18}.brand{font-size:10px;letter-spacing:2px;color:var(--accent);font-weight:900}.title{font-size:17px;font-weight:900;margin-top:4px}.stats{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}.pill{font-size:10px;padding:7px 9px;border-radius:30px;background:#ffffff10;border:1px solid #ffffff20}.viewport{position:relative;background:#06101d}.viewport canvas{width:100%;height:auto;display:block;aspect-ratio:900/510;touch-action:none}.overlay{position:absolute;inset:0;display:none;place-items:center;text-align:center;padding:20px;background:#030914cc;backdrop-filter:blur(7px)}.overlay.show{display:grid}.modal{max-width:420px;padding:24px;border-radius:20px;border:1px solid var(--accent);background:linear-gradient(145deg,#1a2c45,#091523);box-shadow:0 20px 60px #000b}.modal h2{color:var(--accent);margin:0 0 8px}.modal p{font-size:13px;line-height:1.9;color:#d5e0f0}.modal button,.ctrl,.camera{border:1px solid #ffffff35;border-radius:13px;background:linear-gradient(145deg,#304b68,#14263d);color:#fff;font-weight:900;padding:10px 15px}.modal button{background:var(--accent);color:#102033}.hud{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 13px 4px;font-size:11px;color:#c5d4e8}.bar{height:5px;background:#ffffff18;margin:8px 13px 10px;border-radius:9px;overflow:hidden}.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent),#fff);box-shadow:0 0 15px var(--accent)}.controls{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 12px 13px}.pad{display:flex;gap:7px}.ctrl{min-width:54px;height:46px;font-size:17px;touch-action:none}.ctrl.jump{background:linear-gradient(145deg,var(--accent),#6d7892);color:#101b2a}.righttools{display:flex;gap:7px;align-items:center}.camera{font-size:11px;padding:10px 11px}.hint{text-align:center;padding:0 10px 12px;color:#9eb1ca;font-size:10px;line-height:1.8}.load{padding:35px;text-align:center;color:#dce8f8}
-@media(max-width:520px){.top{padding:10px}.title{font-size:14px}.pill{font-size:9px;padding:6px}.ctrl{min-width:48px;height:44px}.camera{font-size:10px;padding:9px 8px}.controls{padding:7px 8px 10px}}
-</style></head><body><div class="shell" id="shell"><div class="top"><div><div class="brand" id="subtitle"></div><div class="title" id="title"></div></div><div class="stats"><span class="pill" id="score">امتیاز: ۰</span><span class="pill" id="stage">مرحله ۱</span><span class="pill" id="lives">انرژی: ۳</span></div></div><div class="viewport"><canvas id="game" width="900" height="510"></canvas><div class="overlay" id="overlay"><div class="modal"><h2 id="resultTitle"></h2><p id="resultText"></p><button id="again">شروع دوباره</button></div></div></div><div class="hud"><span id="objective"></span><span id="collected">یادگار: ۰/۸</span></div><div class="bar"><i id="progress"></i></div><div class="controls"><div class="pad"><button class="ctrl" id="left">◀</button><button class="ctrl" id="right">▶</button></div><div class="righttools"><button class="camera" id="camera">دوربین: سوم‌شخص</button><button class="ctrl jump" id="jump">پرش ⤒</button><button class="camera" id="restart">از نو</button></div></div><div class="hint">حرکت: دکمه‌ها یا WASD / جهت‌ها · پرش: Space · تغییر زاویه: دکمه دوربین · با کشیدن انگشت/ماوس دوربین را بچرخان.</div><div class="load" id="load">در حال بارگذاری جهان سه‌بعدی…</div></div>
-<script type="module">
-const G=__CONFIG__;const $=id=>document.getElementById(id);const root=$('shell');root.style.setProperty('--accent',G.accent);$('subtitle').textContent=G.subtitle;$('title').textContent=G.kind==='sea'?'Hollow Wake 2.0':G.kind==='snow'?'The Shadow of the Czar':'不问凡尘 · Bu Wen Fan Chen';$('objective').textContent=G.goal;$('objective').title=G.story;
-let THREE;try{THREE=await import('https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js')}catch(e){$('load').innerHTML='کتابخانه سه‌بعدی بارگذاری نشد. اتصال اینترنت مرورگر را بررسی و صفحه را دوباره بارگذاری کن.';throw e}
-const scene=new THREE.Scene();const palettes={sea:{fog:0x061c2b,sky:0x0a2d43,floor:0x0b3947,accent:0x73dce4,light:0x9cecf0},snow:{fog:0x182538,sky:0x283b55,floor:0x7e94a9,accent:0xe6c887,light:0xffe6b2},jade:{fog:0x211e43,sky:0x514d82,floor:0x334b4c,accent:0xb9a3ff,light:0xd9ccff}};const P=palettes[G.kind];scene.background=new THREE.Color(P.sky);scene.fog=new THREE.FogExp2(P.fog,.012);
-const camera=new THREE.PerspectiveCamera(66,900/510,.1,220);const renderer=new THREE.WebGLRenderer({canvas:$('game'),antialias:true,alpha:false,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.6));renderer.setSize(900,510,false);renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.15;
-scene.add(new THREE.HemisphereLight(0xbddcff,0x152235, G.kind==='snow'?1.15:1.35));const key=new THREE.DirectionalLight(0xffedcf,3.1);key.position.set(-18,30,20);key.castShadow=true;key.shadow.mapSize.set(1024,1024);key.shadow.camera.left=-45;key.shadow.camera.right=45;key.shadow.camera.top=45;key.shadow.camera.bottom=-45;scene.add(key);const rim=new THREE.PointLight(P.light,22,38);rim.position.set(0,8,-8);scene.add(rim);
-const mat=(color,rough=.82,metal=0)=>new THREE.MeshStandardMaterial({color,roughness:rough,metalness:metal});const mats={ground:mat(P.floor),stone:mat(G.kind==='snow'?0x66788f:G.kind==='jade'?0x46565b:0x1a4a57),dark:mat(0x111b2b),gold:mat(G.kind==='snow'?0xd5b36f:0x9de8e8,.3,.65),accent:mat(P.accent,.25,.35),wood:mat(0x493b37),ice:mat(0xb8d4e8,.28,.15),jade:mat(0x64b99b,.25,.35)};
-function mesh(geo,material,x,y,z,sx=1,sy=1,sz=1,shadow=true){const m=new THREE.Mesh(geo,material);m.position.set(x,y,z);m.scale.set(sx,sy,sz);m.castShadow=shadow;m.receiveShadow=true;scene.add(m);return m}
-const floor=mesh(new THREE.PlaneGeometry(180,100),mats.ground,0,-.25,-34,1,1,1);floor.rotation.x=-Math.PI/2;const grid=new THREE.GridHelper(180,70,G.kind==='snow'?0x9cb4ca: P.accent,0x456078);grid.position.set(0,-.22,-30);grid.material.transparent=true;grid.material.opacity=.13;scene.add(grid);
-// Distant atmospheric silhouettes and game-specific landmarks.
-function tower(x,z,h,r,material){mesh(new THREE.CylinderGeometry(r*.72,r,h,8),material,x,h/2,z);mesh(new THREE.ConeGeometry(r*1.4,r*1.8,8),mats.dark,x,h+r*.7,z)}
-if(G.kind==='sea'){
- for(let i=0;i<16;i++){let x=(i%8-3.5)*8,z=-18-Math.floor(i/8)*18;let coral=mesh(new THREE.ConeGeometry(1.1,5+i%3,7),i%2?mats.accent:mats.jade,x,2,z);coral.rotation.z=(i%3-1)*.25}
- for(let i=0;i<7;i++){let x=-25+i*8;mesh(new THREE.BoxGeometry(4,1.2,2),mats.wood,x,.6,-13-i%2*5);mesh(new THREE.BoxGeometry(.3,5, .3),mats.wood,x,3,-13-i%2*5)}
- tower(22,-45,17,4,mats.stone);mesh(new THREE.CylinderGeometry(2,3,2,12),mats.gold,22,17,-45);const beacon=new THREE.PointLight(0x72efff,40,65);beacon.position.set(22,18,-45);scene.add(beacon);
-}else if(G.kind==='snow'){
- for(let i=0;i<11;i++){let x=(i-5)*8,z=-18-(i%3)*13;mesh(new THREE.ConeGeometry(3,9+i%4,6),mats.ice,x,4.5,z);mesh(new THREE.ConeGeometry(2.5,6,6),mat(0xe7f1fa),x,7,z)}
- for(let i=0;i<5;i++){let x=-12+i*6;tower(x,-28,12+(i%2)*5,2.4,mats.stone);mesh(new THREE.ConeGeometry(3.6,5,4),mats.gold,x,14+(i%2)*5,-28)}
- mesh(new THREE.BoxGeometry(28,2,9),mats.stone,0,1,-28);mesh(new THREE.BoxGeometry(18,1,2),mats.ice,0,2.2,-28);
-}else{
- for(let i=0;i<13;i++){let x=(i-6)*8,z=-20-(i%4)*12;mesh(new THREE.ConeGeometry(4,13+i%3*3,7),mats.jade,x,6,z);mesh(new THREE.ConeGeometry(2.5,8,7),mats.stone,x,12,z)}
- for(let i=0;i<5;i++){let x=-16+i*8;mesh(new THREE.BoxGeometry(5,.6,4),mats.gold,x,4,-25-i%2*4);tower(x,-25-i%2*4,10,1.5,mats.jade)}
- const temple=mesh(new THREE.BoxGeometry(13,6,8),mats.stone,0,4,-48);mesh(new THREE.ConeGeometry(10,4,4),mats.gold,0,9,-48).rotation.y=Math.PI/4;
-}
-// Scattered rock formations frame the playable route.
-for(let i=0;i<30;i++){let x=(Math.random()-.5)*90,z=-5-Math.random()*75;let rock=mesh(new THREE.DodecahedronGeometry(.7+Math.random()*1.7,0),i%3?mats.stone:mats.dark,x,.35,z,.9, .55+Math.random(),1.1);rock.rotation.set(Math.random(),Math.random(),Math.random())}
-// Walkable route, collectible relics and a glowing exit arch.
-const route=[];for(let i=0;i<9;i++){let x=-18+i*4.5,z=-7-(i%3)*3;const platform=mesh(new THREE.BoxGeometry(5,.8,6),i%2?mats.stone:mats.ground,x,-.1,z);route.push(platform)}
-const relics=[];for(let i=0;i<8;i++){const geo=G.kind==='jade'?new THREE.OctahedronGeometry(.75,1):new THREE.IcosahedronGeometry(.72,1);const crystal=mesh(geo,mats.accent,-16+i*4.5,1.8,-9-(i%3)*3,1,1.25,1);const light=new THREE.PointLight(P.light,4,7);light.position.copy(crystal.position);scene.add(light);relics.push({mesh:crystal,light,got:false})}
-const gate=new THREE.Group();const archMat=new THREE.MeshStandardMaterial({color:P.accent,emissive:P.accent,emissiveIntensity:1.1,metalness:.5,roughness:.25});const leftPost=new THREE.Mesh(new THREE.CylinderGeometry(.35,.5,6,12),archMat);leftPost.position.set(-2,3,0);gate.add(leftPost);const rightPost=leftPost.clone();rightPost.position.x=2;gate.add(rightPost);const topBar=new THREE.Mesh(new THREE.TorusGeometry(2, .35,12,32,Math.PI),archMat);topBar.rotation.z=Math.PI;topBar.position.y=5.7;gate.add(topBar);gate.position.set(24,0,-27);scene.add(gate);const gateLight=new THREE.PointLight(P.light,14,20);gateLight.position.set(24,4,-27);scene.add(gateLight);
-// Player avatar: a detailed stylized explorer, with a first-person eye anchor.
-const player=new THREE.Group();const body=mesh(new THREE.CapsuleGeometry(.62,1.1,5,10),mat(G.kind==='sea'?0x244c62:G.kind==='snow'?0x4a5265:0x315b54,.58,.18),0,0,0);body.position.set(0,1.25,0);player.add(body);const hood=mesh(new THREE.SphereGeometry(.52,16,12),mats.dark,0,2.15,0);player.add(hood);const visor=mesh(new THREE.SphereGeometry(.29,16,10),mats.gold,0,2.17,-.36,1,.65,.5);player.add(visor);const pack=mesh(new THREE.BoxGeometry(.65,.8,.35),mats.wood,0,1.35,.55);player.add(pack);player.position.set(-20,0,0);scene.add(player);const eye=new THREE.Object3D();eye.position.set(0,2.25,-.2);player.add(eye);
-let keys={left:false,right:false,forward:false,back:false},score=0,lives=3,ended=false,first=false,yaw=0,pitch=-.12,vy=0,onGround=true,frame=0;const worldBounds={minX:-28,maxX:29,minZ:-44,maxZ:10};
-function hud(){ $('score').textContent='امتیاز: '+score;$('lives').textContent='انرژی: '+lives;let n=relics.filter(r=>r.got).length;$('collected').textContent='یادگار: '+n+'/8';$('progress').style.width=(n/8*100)+'%'}function finish(win){ended=true;$('resultTitle').textContent=win?'دروازه گشوده شد!':'ماجراجویی متوقف شد';$('resultText').textContent=win?'تمام یادگارها را پیدا کردی. امتیاز نهایی: '+score:'انرژی تمام شد؛ می‌توانی دوباره تلاش کنی.';$('overlay').classList.add('show')}
-function reset(){player.position.set(-20,0,0);player.rotation.y=0;score=0;lives=3;vy=0;ended=false;relics.forEach(r=>{r.got=false;r.mesh.visible=true;r.light.visible=true});$('overlay').classList.remove('show');hud()}function toggleCamera(){first=!first;$('camera').textContent='دوربین: '+(first?'اول‌شخص':'سوم‌شخص');body.visible=hood.visible=visor.visible=pack.visible=!first}
-$('camera').onclick=toggleCamera;$('restart').onclick=reset;$('again').onclick=reset;
-function bind(id,down,up){const el=$(id);el.addEventListener('pointerdown',e=>{e.preventDefault();down()});['pointerup','pointerleave','pointercancel'].forEach(ev=>el.addEventListener(ev,e=>{e.preventDefault();up&&up()}))}bind('left',()=>keys.left=true,()=>keys.left=false);bind('right',()=>keys.right=true,()=>keys.right=false);bind('jump',()=>{if(onGround&&!ended){vy=8.2;onGround=false}});
-window.addEventListener('keydown',e=>{if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown',' ','w','a','s','d','W','A','S','D'].includes(e.key))e.preventDefault();if(e.key==='ArrowLeft'||e.key==='a'||e.key==='A')keys.left=true;if(e.key==='ArrowRight'||e.key==='d'||e.key==='D')keys.right=true;if(e.key==='ArrowUp'||e.key==='w'||e.key==='W')keys.forward=true;if(e.key==='ArrowDown'||e.key==='s'||e.key==='S')keys.back=true;if(e.key===' '&&onGround&&!ended){vy=8.2;onGround=false}});window.addEventListener('keyup',e=>{if(['ArrowLeft','a','A'].includes(e.key))keys.left=false;if(['ArrowRight','d','D'].includes(e.key))keys.right=false;if(['ArrowUp','w','W'].includes(e.key))keys.forward=false;if(['ArrowDown','s','S'].includes(e.key))keys.back=false});
-let dragging=false,lastX=0,lastY=0;const canvas=$('game');canvas.addEventListener('pointerdown',e=>{dragging=true;lastX=e.clientX;lastY=e.clientY;canvas.setPointerCapture?.(e.pointerId)});canvas.addEventListener('pointermove',e=>{if(!dragging)return;let dx=e.clientX-lastX,dy=e.clientY-lastY;lastX=e.clientX;lastY=e.clientY;yaw-=dx*.006;pitch=Math.max(-.65,Math.min(.35,pitch+dy*.003))});canvas.addEventListener('pointerup',()=>dragging=false);canvas.addEventListener('pointercancel',()=>dragging=false);
-function update(dt){if(!ended){const speed=8.5*dt;let forward=(keys.forward?1:0)-(keys.back?1:0),side=(keys.right?1:0)-(keys.left?1:0);const angle=yaw;const dx=(Math.sin(angle)*forward+Math.cos(angle)*side)*speed;const dz=(-Math.cos(angle)*forward+Math.sin(angle)*side)*speed;player.position.x=THREE.MathUtils.clamp(player.position.x+dx,worldBounds.minX,worldBounds.maxX);player.position.z=THREE.MathUtils.clamp(player.position.z+dz,worldBounds.minZ,worldBounds.maxZ);if(forward||side)player.rotation.y=Math.atan2(dx,-dz);vy-=19*dt;player.position.y+=vy*dt;if(player.position.y<=0){player.position.y=0;vy=0;onGround=true}relics.forEach((r,i)=>{if(r.got)return;r.mesh.rotation.y+=dt*1.3;r.mesh.position.y=1.8+Math.sin(frame*.045+i)*.22;r.light.position.copy(r.mesh.position);if(player.position.distanceTo(r.mesh.position)<2.0){r.got=true;r.mesh.visible=false;r.light.visible=false;score+=125;hud()}});if(player.position.distanceTo(gate.position)<4){if(relics.every(r=>r.got))finish(true);else $('objective').textContent='برای باز کردن دروازه، همه ۸ یادگار را جمع کن.'}gate.rotation.y=Math.sin(frame*.008)*.08;}
-}
-function cameraUpdate(){if(first){const dir=new THREE.Vector3(Math.sin(yaw),pitch,-Math.cos(yaw));const pos=new THREE.Vector3();eye.getWorldPosition(pos);camera.position.copy(pos);camera.lookAt(pos.clone().add(dir.multiplyScalar(10)))}else{const target=new THREE.Vector3(player.position.x,player.position.y+1.7,player.position.z);const offset=new THREE.Vector3(Math.sin(yaw)*7,3.5+pitch*4,Math.cos(yaw)*7);camera.position.lerp(target.clone().add(offset),.12);camera.lookAt(target.clone().add(new THREE.Vector3(0,.2,-2)))} }
-let prev=performance.now();function animate(now){requestAnimationFrame(animate);const dt=Math.min(.04,(now-prev)/1000);prev=now;frame++;update(dt);cameraUpdate();renderer.render(scene,camera)}
-$('load').style.display='none';hud();animate(performance.now());window.addEventListener('resize',()=>{const w=canvas.clientWidth||900;renderer.setSize(w,w*510/900,false);camera.aspect=900/510;camera.updateProjectionMatrix()});
-</script></body></html>'''.replace('__CONFIG__', cfg)
-    components.html(game_html, height=850, scrolling=False)
-    st.caption("بازی‌ها با Three.js و WebGL داخل مرورگر اجرا می‌شوند. برای بهترین کیفیت، مرورگر به‌روز و شتاب‌دهی گرافیکی فعال باشد؛ رکورد آنلاین این نسخه هنوز متصل نشده است.")
+    """Five-stage original pixel-art knight platformer, playable on mobile and desktop."""
+    st.markdown('<div class="vd-eyebrow">VARDAST PIXEL QUEST</div><div class="vd-heading">افسانه شوالیه؛ پنج قلمرو</div>', unsafe_allow_html=True)
+    st.caption("سکوبازی پیکسلی با پنج مرحله، پرش، جاخالی، ضربه فانتزی، دشمن، یاقوت، کلید و دروازه؛ بدون نیاز به CDN.")
+    game_html = r"""<!doctype html><html lang="fa"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><style>
+*{box-sizing:border-box}body{margin:0;background:#07101d;color:#eef4ff;font-family:Tahoma,Arial}.box{border:1px solid #d5b46a66;border-radius:20px;overflow:hidden;background:linear-gradient(145deg,#14243b,#081321)}.head{padding:12px;display:flex;justify-content:space-between;gap:8px;background:#0b1729}.brand{font-size:10px;letter-spacing:2px;color:#edce87}.title{font-size:17px;font-weight:bold;margin-top:5px}.stats{display:flex;gap:5px;flex-wrap:wrap}.pill{font-size:10px;padding:7px;border:1px solid #ffffff25;border-radius:20px}.screen{position:relative}.screen canvas{width:100%;height:auto;display:block;image-rendering:pixelated;touch-action:none}.overlay{position:absolute;inset:0;background:#050b16dd;display:grid;place-items:center;padding:15px}.overlay.hide{display:none}.dialog{text-align:center;max-width:420px;padding:20px;border:1px solid #e6c77e;border-radius:18px;background:#14243b}.dialog h2{color:#f0d48e}.dialog p{font-size:12px;line-height:2;color:#d4dfef}.gold{border:0;border-radius:12px;padding:11px 20px;background:linear-gradient(135deg,#f3d996,#c28d3d);font-weight:bold}.hud{display:flex;justify-content:space-between;padding:9px 12px;font-size:11px}.bar{height:6px;margin:0 12px 10px;background:#ffffff20}.bar i{display:block;height:100%;background:#e8c777;width:0}.controls{display:flex;justify-content:space-between;padding:9px;gap:6px}.group{display:flex;gap:5px}.key{min-width:45px;height:44px;border:1px solid #ffffff30;border-radius:12px;background:linear-gradient(145deg,#344d6a,#17283f);color:white;font-weight:bold;touch-action:none}.action{background:linear-gradient(145deg,#e7c77f,#9c6e31);color:#17243a}.hint{text-align:center;padding:0 10px 12px;font-size:10px;color:#9eb0c8;line-height:1.8}@media(max-width:520px){.title{font-size:14px}.key{min-width:40px;height:42px}}
+</style></head><body><div class="box"><div class="head"><div><div class="brand">VARDAST PIXEL QUEST</div><div class="title">افسانه شوالیه: پنج قلمرو</div></div><div class="stats"><span class="pill" id="lev">مرحله ۱/۵</span><span class="pill" id="hp">قلب: ۳</span><span class="pill" id="gem">یاقوت: ۰</span></div></div>
+<div class="screen"><canvas id="cv" width="960" height="500"></canvas><div class="overlay" id="ov"><div class="dialog"><h2 id="ot">افسانه آغاز می‌شود</h2><p id="op">از سکوها بپر، یاقوت‌ها و کلید را پیدا کن و به دروازه برس. با ضربه فانتزی دشمن‌ها را کنار بزن.</p><button class="gold" id="go">شروع ماجراجویی</button></div></div></div>
+<div class="hud"><span id="obj">هدف: کلید و دروازه</span><span id="pct">۰٪</span></div><div class="bar"><i id="fill"></i></div>
+<div class="controls"><div class="group"><button class="key" id="l">◀</button><button class="key" id="r">▶</button></div><div class="group"><button class="key" id="d">↝</button><button class="key action" id="j">پرش</button><button class="key action" id="a">ضربه</button></div></div><div class="hint">موبایل: دکمه‌ها · رایانه: A/D یا ←/→، Space پرش، Shift جاخالی، J ضربه</div></div>
+<script>(()=>{'use strict';const c=document.getElementById('cv'),g=c.getContext('2d'),W=960,H=500,E=id=>document.getElementById(id);g.imageSmoothingEnabled=false;
+const themes=[['#17243c','#344b70','#293e48','#78977c','#f0d17b'],['#2a1e39','#64445d','#403249','#a77c79','#f2b66e'],['#142f39','#3b625e','#25434a','#7ba69a','#a7e4d1'],['#26354d','#77869d','#465365','#c5ceda','#c1e9fa'],['#251a32','#65405d','#3a2a43','#a66e83','#ffe08c']],names=['جنگل زمرد','قلعه غروب','مرداب مه‌آلود','قله یخی','دژ سایه‌ها'];
+let stage=0,world,cam=0,active=false,score=0,hp=3,attack=0,inv=0,keys={},parts=[],toast='',last=0;
+const p={x:45,y:0,vx:0,vy:0,w:28,h:42,face:1,on:false,dodge:0};
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+function build(n){let len=2500+n*220,plats=[{x:0,y:450,w:360},{x:420,y:410,w:200},{x:690,y:365,w:180},{x:950,y:430,w:210},{x:1220,y:390,w:190},{x:1500,y:345,w:200},{x:1780,y:410,w:220},{x:2070,y:375,w:210},{x:len-220,y:450,w:220}];for(let i=0;i<5+n;i++)plats.push({x:330+i*385,y:330+(i*47%100),w:110+(i*19%65)});plats.sort((a,b)=>a.x-b.x);let foes=[];for(let i=0;i<5+n;i++){let q=plats[Math.min(plats.length-2,1+i*2)];foes.push({x:q.x+q.w/2,y:q.y-28,min:q.x+4,max:q.x+q.w-28,v:45+n*9,dir:i%2?1:-1,h:1+(n===4&&i===4?3:0),alive:true,boss:n===4&&i===4})}return{len,plats,foes,gems:Array.from({length:10+n},(_,i)=>({x:200+i*195,y:280-(i*31%75),got:false})),key:{x:len-360,y:310,got:false},gate:len-75,decor:Array.from({length:70},()=>({x:Math.random()*len,y:80+Math.random()*300,s:10+Math.random()*25}))}}
+function reset(){world=build(stage);p.x=45;p.y=400;p.vx=p.vy=0;p.on=false;cam=0;attack=inv=0;parts=[];E('lev').textContent=`مرحله ${stage+1}/۵`;E('obj').textContent=names[stage]+'؛ کلید را پیدا کن و به دروازه برس';hud();draw()}
+function rect(x,y,w,h,col){g.fillStyle=col;g.fillRect(Math.floor(x),Math.floor(y),Math.ceil(w),Math.ceil(h))}
+function sky(t){let z=g.createLinearGradient(0,0,0,H);z.addColorStop(0,t[0]);z.addColorStop(1,t[1]);g.fillStyle=z;g.fillRect(0,0,W,H);for(let layer=0;layer<2;layer++){g.fillStyle=layer?t[2]:t[1];for(let i=0;i<12;i++){let xx=((i*130-cam*(layer?.18:.08))%(W+150)+W+150)%(W+150)-50,hh=80+(i*37%120);g.beginPath();g.moveTo(xx,390);g.lineTo(xx+55,390-hh);g.lineTo(xx+110,390);g.fill()}}g.fillStyle='#fff0c8';g.globalAlpha=.6;g.beginPath();g.arc(790,95,20,0,7);g.fill();g.globalAlpha=1}
+function hero(){let xx=p.x-cam,yy=p.y;if(inv&&Math.floor(inv/5)%2===0)return;g.save();g.translate(xx+14,yy+21);g.scale(p.face,1);rect(-12,3,10,19,'#8e3f4d');rect(-10,18,9,7,'#342b3b');rect(3,18,9,7,'#342b3b');rect(-9,-7,19,25,'#627b91');rect(-8,-12,17,10,'#b9c9d5');rect(-7,-22,16,12,'#9eacbd');rect(-8,-25,18,6,'#d7e0e9');rect(1,-18,8,4,'#f4d77f');rect(-4,-7,10,4,'#e5c27c');rect(7,-3,15,4,'#d7e3ed');rect(18,-5,4,8,'#f1d17d');if(attack){rect(12,-10,28,5,'#fff0a8');rect(34,-16,8,17,'#f3d17b')}g.restore()}
+function draw(){let t=themes[stage];sky(t);world.decor.forEach(d=>{let xx=d.x-cam*.7;if(xx>-30&&xx<W+30){rect(xx,d.y,d.s*.45,d.s*2,'#263b3b');rect(xx-d.s/2,d.y-d.s,d.s*1.5,d.s,'#254a4b')}});world.plats.forEach(q=>{let xx=q.x-cam;if(xx+q.w>0&&xx<W){rect(xx,q.y,q.w,H-q.y,t[2]);rect(xx,q.y,q.w,9,t[3]);rect(xx,q.y+10,q.w,4,'#172a35')}});world.gems.forEach(q=>{if(!q.got){let xx=q.x-cam;g.fillStyle=t[4];g.beginPath();g.moveTo(xx,q.y-10);g.lineTo(xx+8,q.y);g.lineTo(xx,q.y+10);g.lineTo(xx-8,q.y);g.fill()}});if(!world.key.got){let xx=world.key.x-cam;rect(xx-3,world.key.y-4,7,18,'#f5d37d');g.strokeStyle='#f5d37d';g.lineWidth=5;g.beginPath();g.arc(xx,world.key.y-8,8,0,7);g.stroke()}let gx=world.gate-cam;rect(gx-20,330,40,120,t[4]);rect(gx-13,338,26,105,'#17243c');world.foes.forEach(e=>{if(!e.alive)return;let xx=e.x-cam;rect(xx-12,e.y,27,28,e.boss?'#774b78':'#594158');rect(xx-8,e.y-11,19,13,'#a16a84');rect(xx-5,e.y-7,4,4,'#ffe18a');rect(xx+5,e.y-7,4,4,'#ffe18a');if(e.boss)rect(xx-16,e.y-23,34,8,'#d7b16b')});hero();parts.forEach(q=>rect(q.x-cam,q.y,4,4,q.col));if(toast){rect(310,16,340,34,'#07111d');g.fillStyle='#fff';g.font='bold 14px Tahoma';g.textAlign='center';g.fillText(toast,480,38)}}
+function hud(){E('hp').textContent='قلب: '+hp;E('gem').textContent='یاقوت: '+score;E('pct').textContent=Math.round(p.x/world.len*100)+'٪';E('fill').style.width=(p.x/world.len*100)+'%'}
+function stop(win){active=false;E('ov').classList.remove('hide');E('ot').textContent=win?(stage===4?'پنج قلمرو آزاد شد!':'مرحله فتح شد!'):'قلب‌ها تمام شد';E('op').textContent=win?'آفرین! کلید را پیدا کردی و دروازه را باز کردی.':'دوباره تلاش کن؛ زمان پرش و جاخالی را تنظیم کن.';E('go').textContent=win&&stage<4?'مرحله بعد':'دوباره شروع کن'}
+function jump(){if(active&&p.on){p.vy=-520;p.on=false}}function hit(){if(active)attack=14}function dodge(){if(active)p.dodge=12}
+function loop(tm){if(!active)return;let dt=Math.min(.035,(tm-last)/1000||.016);last=tm;let old=p.y;let dir=(keys.r?1:0)-(keys.l?1:0);p.vx=dir*235;if(dir)p.face=dir;if(p.dodge){p.vx=p.face*430;p.dodge--}p.x=clamp(p.x+p.vx*dt,0,world.len-25);p.vy+=1050*dt;p.y+=p.vy*dt;p.on=false;for(let q of world.plats)if(p.x+p.w>q.x&&p.x<q.x+q.w&&old+p.h<=q.y+8&&p.y+p.h>=q.y&&p.vy>=0){p.y=q.y-p.h;p.vy=0;p.on=true}
+ if(p.y>H+40){hp--;p.y=300;p.x=Math.max(30,p.x-100);inv=80}
+ world.gems.forEach(q=>{if(!q.got&&Math.hypot(p.x+14-q.x,p.y+20-q.y)<24){q.got=true;score++;parts.push({x:q.x,y:q.y,col:themes[stage][4]});hud()}});
+ if(!world.key.got&&Math.abs(p.x-world.key.x)<28){world.key.got=true;toast='کلید باستانی را پیدا کردی!';setTimeout(()=>toast='',1400)}
+ world.foes.forEach(e=>{if(!e.alive)return;e.x+=e.dir*e.v*dt;if(e.x<e.min||e.x>e.max)e.dir*=-1;if(attack&&Math.abs(p.x+14-e.x)<52&&Math.abs(p.y-e.y)<55){e.h--;e.x+=p.face*22;if(e.h<=0){e.alive=false;score+=2;hud()}}else if(inv<=0&&Math.abs(p.x+14-e.x)<25&&Math.abs(p.y-e.y)<35){hp--;inv=80;p.vy=-240;p.x-=p.face*25}});
+ if(attack)attack--;if(inv)inv--;if(hp<=0){stop(false)}if(p.x>world.gate-38){if(world.key.got)stop(true);else toast='ابتدا کلید را پیدا کن!'}
+ cam=clamp(p.x-320,0,world.len-W);draw();hud();requestAnimationFrame(loop)}
+function bind(id,k){let b=E(id);b.onpointerdown=e=>{e.preventDefault();keys[k]=true};['pointerup','pointerleave','pointercancel'].forEach(v=>b.addEventListener(v,()=>keys[k]=false))}
+bind('l','l');bind('r','r');E('j').onpointerdown=e=>{e.preventDefault();jump()};E('a').onpointerdown=e=>{e.preventDefault();hit()};E('d').onpointerdown=e=>{e.preventDefault();dodge()};
+window.addEventListener('keydown',e=>{let k=e.key.toLowerCase();if(k==='arrowleft'||k==='a')keys.l=true;if(k==='arrowright'||k==='d')keys.r=true;if(k===' ')jump();if(k==='j')hit();if(k==='shift')dodge()});window.addEventListener('keyup',e=>{let k=e.key.toLowerCase();if(k==='arrowleft'||k==='a')keys.l=false;if(k==='arrowright'||k==='d')keys.r=false});
+E('go').onclick=()=>{if(world&&p.x>world.gate-40&&world.key.got){if(stage<4)stage++;else{stage=0;score=0;hp=3}}else if(hp<=0){stage=0;score=0;hp=3}reset();E('ov').classList.add('hide');active=true;last=performance.now();requestAnimationFrame(loop)};
+reset();
+})();</script></body></html>"""
+    components.html(game_html, height=700, scrolling=False)
+    st.caption("بازی کاملاً داخلی است و برای اجرا به اینترنت یا کتابخانه سه‌بعدی خارجی نیاز ندارد.")
+
 
 
 def _on_create_select_change() -> None:
@@ -7362,7 +7328,10 @@ def render_json2video_studio() -> None:
         if not prompt.strip():
             st.warning("توصیف حرکت و صحنه را وارد کن.")
         else:
-            payload = {"model": AGNES_VIDEO_MODEL, "prompt": prompt.strip(), "mode": "keyframe" if uploaded_image else "text", "seconds": str(clip_seconds), "size": "720P" if "flash" in AGNES_VIDEO_MODEL.lower() else "1080P", "aspect_ratio": ratio.split()[1], "n": 1}
+            payload = {"model": AGNES_VIDEO_MODEL, "prompt": prompt.strip(), "mode": "keyframe" if uploaded_image else "text", "seconds": str(clip_seconds), "size": "720P" if "flash" in AGNES_VIDEO_MODEL.lower() else "1080P", "n": 1}
+            # Keyframe output follows the input image's dimensions.
+            if not uploaded_image:
+                payload["aspect_ratio"] = ratio.split()[1]
             try:
                 reserve_daily_video_slot()
                 if uploaded_image:
@@ -7429,7 +7398,7 @@ def render_json2video_studio() -> None:
 
 def render_create_workspace() -> None:
     st.markdown('<div class="vd-eyebrow">CREATE STUDIO</div><div class="vd-heading">فضای ساختن</div><div class="vd-muted">یک محیط تخصصی را انتخاب کن.</div>',unsafe_allow_html=True)
-    options={"استودیوی ویدئو":"▶️ تولید ویدئو","استودیوی تصویرسازی":"🎨 تصویرسازی","استودیوی موسیقی":"🎵 موسیقی","استودیوی صوت هوشمند":"🎙️ صوت و گفتار","استودیوی برنامه‌نویسی":"💻 برنامه‌نویسی","استودیوی وب‌سازی":"🌐 وب‌سازی","استودیوی بازی‌سازی":"🎮 بازی‌سازی","استودیوی پاورپوینت":"📊 ارائه و پاورپوینت","مرکز فایل و تحلیل":"📁 فایل و ویدئو","آزمایشگاه پرامپت":"🪄 مهندسی پرامپت","سازنده دستیار":"🤖 ساخت دستیار","گردش‌کار چندعاملی":"🧬 گردش‌کار چندعاملی","ابزارهای پیشرفته":"🧰 ابزارهای پیشرفته","دستیارهای کاربردی":"🧩 دستیارهای کاربردی","مرکز ۳۵۵ ابزار":"🚀 ابزارهای بیشتر","آزمایشگاه رمزارز":"₿ آزمایشگاه رمزارز","میز هوش مصنوعی چندمدلی":"🧠 مقایسه مدل‌ها","مدیر شخصی":"🗓️ مدیر شخصی","دیوان خدمات":"🏛️ دیوان خدمات","دفتر تدبیر":"📜 دفتر تدبیر"}
+    options={"استودیوی ویدئو":"▶️ تولید ویدئو","استودیوی تصویرسازی":"🎨 تصویرسازی","استودیوی موسیقی":"🎵 موسیقی","رصدخانه هوشمند":"🌌 رصدخانه","استودیوی صوت هوشمند":"🎙️ صوت و گفتار","استودیوی برنامه‌نویسی":"💻 برنامه‌نویسی","استودیوی وب‌سازی":"🌐 وب‌سازی","استودیوی بازی‌سازی":"🎮 بازی‌سازی","استودیوی پاورپوینت":"📊 ارائه و پاورپوینت","مرکز فایل و تحلیل":"📁 فایل و ویدئو","آزمایشگاه پرامپت":"🪄 مهندسی پرامپت","سازنده دستیار":"🤖 ساخت دستیار","گردش‌کار چندعاملی":"🧬 گردش‌کار چندعاملی","ابزارهای پیشرفته":"🧰 ابزارهای پیشرفته","دستیارهای کاربردی":"🧩 دستیارهای کاربردی","مرکز ۳۵۵ ابزار":"🚀 ابزارهای بیشتر","آزمایشگاه رمزارز":"₿ آزمایشگاه رمزارز","میز هوش مصنوعی چندمدلی":"🧠 مقایسه مدل‌ها","مدیر شخصی":"🗓️ مدیر شخصی","دیوان خدمات":"🏛️ دیوان خدمات","دفتر تدبیر":"📜 دفتر تدبیر"}
     names=list(options)
     chosen=st.selectbox(
         "انتخاب استودیو", names,
@@ -7448,7 +7417,7 @@ def render_create_workspace() -> None:
     if st.session_state.get("vd_open_studio_active"):
         render_selected_studio(st.session_state.app_section)
 def render_selected_studio(section: str) -> None:
-    funcs={"استودیوی ویدئو":render_json2video_studio,"استودیوی موسیقی":globals().get("render_music_studio"),"آزمایشگاه پرامپت":globals().get("render_prompt_lab"),"سازنده دستیار":globals().get("render_agent_builder"),"گردش‌کار چندعاملی":globals().get("render_multi_agent_workflow"),"استودیوی برنامه‌نویسی":render_programming_studio,"استودیوی وب‌سازی":render_web_studio,"استودیوی بازی‌سازی":render_game_studio,"مرکز فایل و تحلیل":render_file_analysis_center,"استودیوی تصویرسازی":render_image_studio,"استودیوی پاورپوینت":render_presentation_studio,"استودیوی صوت هوشمند":render_audio_studio,"ابزارهای پیشرفته":render_advanced_toolbox,"دستیارهای کاربردی":render_practical_assistants,"مرکز ۳۵۵ ابزار":render_70_tools,"آزمایشگاه رمزارز":render_crypto_lab,"میز هوش مصنوعی چندمدلی":render_multi_ai_desk,"مدیر شخصی":render_personal_manager,"دیوان خدمات":render_diwan_services,"دفتر تدبیر":render_daftar_tadbir}
+    funcs={"استودیوی ویدئو":render_json2video_studio,"استودیوی موسیقی":globals().get("render_music_studio"),"رصدخانه هوشمند":render_astronomy_studio,"آزمایشگاه پرامپت":globals().get("render_prompt_lab"),"سازنده دستیار":globals().get("render_agent_builder"),"گردش‌کار چندعاملی":globals().get("render_multi_agent_workflow"),"استودیوی برنامه‌نویسی":render_programming_studio,"استودیوی وب‌سازی":render_web_studio,"استودیوی بازی‌سازی":render_game_studio,"مرکز فایل و تحلیل":render_file_analysis_center,"استودیوی تصویرسازی":render_image_studio,"استودیوی پاورپوینت":render_presentation_studio,"استودیوی صوت هوشمند":render_audio_studio,"ابزارهای پیشرفته":render_advanced_toolbox,"دستیارهای کاربردی":render_practical_assistants,"مرکز ۳۵۵ ابزار":render_70_tools,"آزمایشگاه رمزارز":render_crypto_lab,"میز هوش مصنوعی چندمدلی":render_multi_ai_desk,"مدیر شخصی":render_personal_manager,"دیوان خدمات":render_diwan_services,"دفتر تدبیر":render_daftar_tadbir}
     fn=funcs.get(section)
     if fn: fn()
 def render_chat_workspace() -> None:
@@ -7575,6 +7544,27 @@ def _vd_studio_head(icon: str, title: str, subtitle: str) -> None:
     )
 
 
+
+def _vardast_game_music_wav(bpm: int = 116, seconds: int = 20, mood: str = "adventure") -> bytes:
+    import math, struct, wave
+    rate=22050; seconds=max(8,min(32,int(seconds))); bpm=max(70,min(170,int(bpm)))
+    seq={"adventure":[(0,4,7),(5,9,12),(7,11,14),(3,7,10)],"mystery":[(0,3,7),(8,0,3),(5,8,12),(10,2,5)],"victory":[(0,4,7),(7,11,14),(9,0,4),(5,9,12)],"calm":[(0,3,7),(5,8,12),(2,5,9),(7,10,14)]}
+    chords=seq.get(mood,seq["adventure"]); beat=60/bpm; data=bytearray()
+    for i in range(rate*seconds):
+        t=i/rate; ch=chords[int(t/(beat*4))%4]; phase=t%beat
+        bass=math.sin(2*math.pi*55*(2**(ch[0]/12))*t)*.2
+        sem=ch[int(t/(beat/2))%3]+12; freq=220*2**(sem/12); local=t%(beat/2)
+        lead=(1 if math.sin(2*math.pi*freq*t)>0 else -1)*.11*math.exp(-local*5)
+        pad=sum(math.sin(2*math.pi*110*2**(s/12)*t) for s in ch)*.03
+        ke=math.exp(-phase*10) if int(t/beat)%4 in (0,2) else 0
+        kick=math.sin(2*math.pi*(48+80*ke)*t)*.12*ke
+        fade=min(1,t/.04,(seconds-t)/.04); v=int(max(-.85,min(.85,bass+lead+pad+kick))*max(0,fade)*32767)
+        data.extend(struct.pack("<hh",v,v))
+    out=io.BytesIO()
+    with wave.open(out,"wb") as w:w.setnchannels(2);w.setsampwidth(2);w.setframerate(rate);w.writeframes(bytes(data))
+    return out.getvalue()
+
+
 def render_music_studio() -> None:
     """Music prompt design studio. Generation is intentionally not faked without a configured provider."""
     _vd_studio_head("🎵", "استودیوی موسیقی", "ایده‌ات را به یک بریف موسیقی دقیق و آمادهٔ استفاده در موتورهای تولید موسیقی تبدیل کن.")
@@ -7625,6 +7615,20 @@ def render_music_studio() -> None:
             if instrumental == "کاملاً بی‌کلام":
                 prompt += " Instrumental only, absolutely no vocals, no spoken words."
             st.session_state.vd_music_prompt = prompt
+    st.markdown("---")
+    st.markdown("#### 🎮 موسیقی‌ساز بازی ور دست")
+    st.caption("ساخت قطعه کوتاه و اصلی به روش الگوریتمی و دریافت WAV؛ این قابلیت به‌صورت شفاف از سرویس تولید موسیقی ابری جداست.")
+    mc1,mc2,mc3=st.columns(3)
+    with mc1: gm=st.selectbox("حال‌وهوا",["adventure","mystery","victory","calm"],format_func=lambda v:{"adventure":"ماجراجویی","mystery":"مرموز","victory":"پیروزی","calm":"آرام"}[v],key="vd_game_music_mood")
+    with mc2: gb=st.slider("سرعت",70,170,116,5,key="vd_game_music_bpm")
+    with mc3: gs=st.slider("مدت (ثانیه)",8,32,20,4,key="vd_game_music_seconds")
+    if st.button("ساخت موسیقی بازی",type="primary",use_container_width=True,key="vd_game_music_make"):
+        try: st.session_state["vd_game_music_wav"]=_vardast_game_music_wav(gb,gs,gm)
+        except Exception as ex: st.error(f"ساخت موسیقی ناموفق بود: {str(ex)[:180]}")
+    if st.session_state.get("vd_game_music_wav"):
+        st.audio(st.session_state["vd_game_music_wav"],format="audio/wav")
+        st.download_button("دریافت موسیقی بازی (WAV)",st.session_state["vd_game_music_wav"],file_name="vardast_game_music.wav",mime="audio/wav",use_container_width=True,key="vd_game_music_download")
+
     if st.session_state.get("vd_music_prompt"):
         st.markdown("#### پرامپت آمادهٔ تولید")
         st.code(st.session_state.vd_music_prompt, language="text")
@@ -7632,6 +7636,21 @@ def render_music_studio() -> None:
                            file_name="vardast_music_prompt.txt", mime="text/plain",
                            use_container_width=True, key="vd_music_download")
         st.caption("این متن را می‌توانی در یک سرویس تولید موسیقی وارد کنی. ور دست هنوز به سرویس تولید موسیقی متصل نیست.")
+
+
+
+def render_astronomy_studio() -> None:
+    _vd_studio_head("🌌","رصدخانه هوشمند","آموزش نجوم و تحلیل آموزشی؛ واقعیت‌ها از فرضیه‌ها جدا می‌شوند.")
+    topic=st.text_area("موضوع نجومی",height=100,key="vd_astronomy_topic")
+    level=st.selectbox("سطح",["ساده","دانش‌آموزی","دانشگاهی"],key="vd_astronomy_level")
+    mode=st.selectbox("نوع بررسی",["توضیح علمی","تحلیل داده یا نمودار","مقایسه اجرام","ایده پروژه"],key="vd_astronomy_mode")
+    if st.button("بررسی نجومی",type="primary",use_container_width=True,key="vd_astronomy_run"):
+        if not topic.strip(): st.warning("موضوع را وارد کن.")
+        else:
+            prompt=f"به‌عنوان آموزشگر نجوم پاسخ بده. موضوع: {topic[:2500]}. سطح: {level}. نوع: {mode}. واقعیت تثبیت‌شده را از فرضیه جدا کن؛ ادعای رصد زنده یا تحلیل داده ارائه‌نشده نکن؛ پاسخ فارسی دقیق و بخش‌بندی‌شده باشد."
+            try:
+                with st.spinner("در حال آماده‌سازی پاسخ علمی..."): st.markdown(advanced_ai(prompt,.25,1600))
+            except Exception as ex: show_error("بررسی نجومی ناموفق بود",ex)
 
 
 def render_prompt_lab() -> None:
